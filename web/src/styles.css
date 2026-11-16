@@ -1420,7 +1420,7 @@ button:disabled {
 
 @media (min-width: 64rem) {
   .concierge-header {
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr 1fr;
   }
 
   .concierge-header .sign-in-action {
