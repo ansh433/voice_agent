@@ -150,6 +150,46 @@ class PostgresBusinessRepository:
         return _customer_from_row(row) if row is not None else None
 
     @_translate_storage_errors
+    async def list_customer_vehicles(self, customer_id: str) -> Sequence[Vehicle]:
+        async with self._database.connection() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT vehicle_id, customer_id, registration_number, make, model, year
+                FROM vehicles
+                WHERE customer_id = $1
+                ORDER BY vehicle_id
+                """,
+                customer_id,
+            )
+        return tuple(_vehicle_from_row(row) for row in rows)
+
+    @_translate_storage_errors
+    async def list_customer_appointments(self, customer_id: str) -> Sequence[Appointment]:
+        async with self._database.connection() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT
+                    appointment_id,
+                    customer_id,
+                    vehicle_id,
+                    branch_id,
+                    service_id,
+                    start_at,
+                    end_at,
+                    status,
+                    idempotency_key,
+                    version,
+                    created_at,
+                    updated_at
+                FROM appointments
+                WHERE customer_id = $1
+                ORDER BY start_at, appointment_id
+                """,
+                customer_id,
+            )
+        return tuple(_appointment_from_row(row) for row in rows)
+
+    @_translate_storage_errors
     async def get_vehicle(self, vehicle_id: str) -> Vehicle | None:
         async with self._database.connection() as connection:
             row = await connection.fetchrow(

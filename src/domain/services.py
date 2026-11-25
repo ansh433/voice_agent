@@ -17,6 +17,7 @@ from .models import (
     Customer,
     RescheduleAppointmentCommand,
     ServiceType,
+    Vehicle,
 )
 from .policies import (
     availability_window,
@@ -38,6 +39,12 @@ from .repositories import BusinessRepository
 @runtime_checkable
 class BusinessService(Protocol):
     async def lookup_customer(self, phone: str) -> Customer: ...
+
+    async def get_customer(self, customer_id: str) -> Customer: ...
+
+    async def list_customer_vehicles(self, customer_id: str) -> tuple[Vehicle, ...]: ...
+
+    async def list_customer_appointments(self, customer_id: str) -> tuple[Appointment, ...]: ...
 
     async def list_branches(self, city: str | None = None) -> tuple[Branch, ...]: ...
 
@@ -97,6 +104,25 @@ class DefaultBusinessService:
                 lookup="phone",
             )
         return customer
+
+    async def get_customer(self, customer_id: str) -> Customer:
+        normalized_customer_id = validate_identifier(customer_id, field_name="customer_id")
+        customer = await self._repository.get_customer(normalized_customer_id)
+        if customer is None:
+            _raise_not_found(
+                ErrorCode.CUSTOMER_NOT_FOUND,
+                entity="customer",
+                customer_id=normalized_customer_id,
+            )
+        return customer
+
+    async def list_customer_vehicles(self, customer_id: str) -> tuple[Vehicle, ...]:
+        normalized_customer_id = validate_identifier(customer_id, field_name="customer_id")
+        return tuple(await self._repository.list_customer_vehicles(normalized_customer_id))
+
+    async def list_customer_appointments(self, customer_id: str) -> tuple[Appointment, ...]:
+        normalized_customer_id = validate_identifier(customer_id, field_name="customer_id")
+        return tuple(await self._repository.list_customer_appointments(normalized_customer_id))
 
     async def list_branches(self, city: str | None = None) -> tuple[Branch, ...]:
         normalized_city = normalize_optional_text(city, field_name="city")

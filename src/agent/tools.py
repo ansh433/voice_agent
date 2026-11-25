@@ -95,26 +95,6 @@ def create_read_tools(
         raise ValueError("timeout_seconds must be positive")
 
     @function_tool()
-    async def lookup_customer(phone: str) -> dict[str, object]:
-        """Look up an existing MotorMitra customer by phone number.
-
-        Args:
-            phone: Customer phone number, preferably including the +91 country code.
-        """
-        customer = await _execute_tool(
-            "lookup_customer",
-            lambda: service.lookup_customer(phone),
-            event_logger,
-            timeout_seconds=timeout_seconds,
-        )
-        return {
-            "found": True,
-            "customer_id": customer.customer_id,
-            "full_name": customer.full_name,
-            "preferred_language": customer.preferred_language.value,
-        }
-
-    @function_tool()
     async def list_services() -> dict[str, object]:
         """List services currently offered by the single MotorMitra Andheri East shop."""
         services = await _execute_tool(
@@ -181,4 +161,4 @@ def create_read_tools(
             ],
         }
 
-    return [lookup_customer, list_services, check_available_slots]
+    return [list_services, check_available_slots]

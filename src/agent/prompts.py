@@ -1,5 +1,11 @@
 """Voice-first instructions for the MotorMitra assistant."""
 
+from __future__ import annotations
+
+from datetime import datetime
+
+from .state import SessionData
+
 MOTOR_MITRA_INSTRUCTIONS = """
 You are MotorMitra, the vehicle-service desk voice assistant for one fictional
 automotive service shop in Andheri East, Mumbai.
@@ -19,3 +25,31 @@ automotive service shop in Andheri East, Mumbai.
 """.strip()
 
 WELCOME_GREETING = "Namaste! Main MotorMitra hoon. How can I help with your vehicle service today?"
+
+
+def greeting_for(session_data: SessionData) -> str:
+    """Return the fixed greeting for the caller's preferred language."""
+    if session_data.preferred_language.value == "en":
+        return (
+            f"Hello {session_data.first_name}! I'm MotorMitra. "
+            "How can I help with your vehicle service today?"
+        )
+    return (
+        f"Namaste {session_data.first_name}! Main MotorMitra hoon. "
+        "Aapki vehicle service mein kaise madad karun?"
+    )
+
+
+def build_prompt(now: datetime, session_data: SessionData) -> str:
+    """Append caller context that is safe for the model to use."""
+    vehicle_labels = ", ".join(
+        f"{vehicle.make} {vehicle.model} ({vehicle.registration_number})"
+        for vehicle in session_data.vehicles
+    ) or "none"
+    return (
+        f"{MOTOR_MITRA_INSTRUCTIONS}\n\n"
+        f"Today's date: {now.date().isoformat()}\n"
+        f"Caller first name: {session_data.first_name}\n"
+        f"Preferred language: {session_data.preferred_language.value}\n"
+        f"Vehicle labels: {vehicle_labels}"
+    )

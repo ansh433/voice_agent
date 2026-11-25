@@ -208,6 +208,7 @@ def create_agent_session(
     *,
     vad_model: vad.VAD,
     detector_factory: TurnDetectorFactory = inference.TurnDetector,
+    userdata: object | None = None,
 ) -> AgentSession[object]:
     """Compose a LiveKit session from prewarmed VAD and owned providers."""
     return AgentSession[object](
@@ -217,4 +218,5 @@ def create_agent_session(
         vad=vad_model,
         turn_handling=create_turn_handling_options(detector_factory=detector_factory),
         use_tts_aligned_transcript=True,
+        userdata=userdata,
     )
