@@ -28,6 +28,27 @@ services:
     healthcheck: *postgres-healthcheck
     restart: unless-stopped
 
+  migrate:
+    image: postgres:16
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: motor_mitra
+      PGUSER: motor_mitra
+      PGPASSWORD: motor_mitra
+    volumes:
+      - ./db:/migrations:ro
+    entrypoint:
+      - psql
+      - --no-psqlrc
+      - --set=ON_ERROR_STOP=1
+      - --single-transaction
+      - --file=/migrations/scripts/upgrade.sql
+    command: []
+
   postgres_test:
     image: postgres:16
     environment:
