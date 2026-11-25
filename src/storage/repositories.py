@@ -579,25 +579,26 @@ async def _validate_create_references(
             details={"customer_id": command.customer_id},
         )
 
-    vehicle_owner = await connection.fetchval(
-        "SELECT customer_id FROM vehicles WHERE vehicle_id = $1",
-        command.vehicle_id,
-    )
-    if vehicle_owner is None:
-        raise EntityNotFoundError(
-            ErrorCode.VEHICLE_NOT_FOUND,
-            "vehicle was not found",
-            details={"vehicle_id": command.vehicle_id},
+    if command.vehicle_id is not None:
+        vehicle_owner = await connection.fetchval(
+            "SELECT customer_id FROM vehicles WHERE vehicle_id = $1",
+            command.vehicle_id,
         )
-    if vehicle_owner != command.customer_id:
-        raise ConflictError(
-            ErrorCode.VEHICLE_CUSTOMER_MISMATCH,
-            "vehicle does not belong to the requested customer",
-            details={
-                "vehicle_id": command.vehicle_id,
-                "customer_id": command.customer_id,
-            },
-        )
+        if vehicle_owner is None:
+            raise EntityNotFoundError(
+                ErrorCode.VEHICLE_NOT_FOUND,
+                "vehicle was not found",
+                details={"vehicle_id": command.vehicle_id},
+            )
+        if vehicle_owner != command.customer_id:
+            raise ConflictError(
+                ErrorCode.VEHICLE_CUSTOMER_MISMATCH,
+                "vehicle does not belong to the requested customer",
+                details={
+                    "vehicle_id": command.vehicle_id,
+                    "customer_id": command.customer_id,
+                },
+            )
 
     branch_exists = await connection.fetchval(
         "SELECT EXISTS(SELECT 1 FROM branches WHERE branch_id = $1)",

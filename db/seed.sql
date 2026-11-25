@@ -133,21 +133,16 @@ INSERT INTO service_types (
     description,
     base_price
 ) VALUES
-    ('svc_001', 'General Inspection', 60, 'Multi-point visual and diagnostic inspection.', 999.00),
-    ('svc_002', 'Periodic Maintenance', 180, 'Scheduled maintenance based on age and mileage.', 3499.00),
-    ('svc_003', 'Engine Diagnostics', 90, 'Electronic scan and technician-led engine assessment.', 1799.00),
-    ('svc_004', 'Brake Service', 120, 'Brake inspection, cleaning, and approved part replacement estimate.', 2499.00),
-    ('svc_005', 'Battery Service', 45, 'Battery health, charging, and terminal inspection.', 699.00),
-    ('svc_006', 'Wheel Alignment', 60, 'Wheel alignment and tyre wear inspection.', 1199.00),
-    ('svc_007', 'Air Conditioning Service', 120, 'Cooling performance and refrigerant system inspection.', 2199.00),
-    ('svc_008', 'Interior and Exterior Detailing', 240, 'Vehicle cleaning and non-mechanical detailing package.', 4999.00),
-    ('svc_009', 'Pickup and Drop', 30, 'Scheduled vehicle pickup or return within the supported zone.', 499.00),
-    ('svc_010', 'Roadside Safety Inspection', 60, 'Non-emergency safety inspection after roadside assistance.', 1299.00);
+    ('svc_001', 'Cleaning Service', 60, 'Exterior wash and interior cleaning.', 999.00),
+    ('svc_002', 'Tyre Service', 60, 'Tyre inspection, rotation, and puncture repair.', 1499.00),
+    ('svc_003', 'Engine Service', 60, 'Engine oil change and engine check.', 2499.00),
+    ('svc_004', 'Brake Service', 60, 'Brake inspection, cleaning, and approved part replacement estimate.', 2499.00),
+    ('svc_005', 'Battery Service', 60, 'Battery health, charging, and terminal inspection.', 699.00),
+    ('svc_006', 'AC Service', 60, 'Air conditioning cooling check and servicing.', 2199.00);
 
 INSERT INTO branch_services (branch_id, service_id) VALUES
     ('bra_001', 'svc_001'), ('bra_001', 'svc_002'), ('bra_001', 'svc_003'),
-    ('bra_001', 'svc_004'), ('bra_001', 'svc_005'), ('bra_001', 'svc_006'),
-    ('bra_001', 'svc_007'), ('bra_001', 'svc_008'), ('bra_001', 'svc_009');
+    ('bra_001', 'svc_004'), ('bra_001', 'svc_005'), ('bra_001', 'svc_006');
 
 WITH fixture AS (
     SELECT

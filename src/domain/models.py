@@ -157,7 +157,7 @@ class ServiceType(DomainModel):
 class Appointment(DomainModel):
     appointment_id: Identifier
     customer_id: Identifier
-    vehicle_id: Identifier
+    vehicle_id: Identifier | None
     branch_id: Identifier
     service_id: Identifier
     start_at: datetime
@@ -224,7 +224,7 @@ class ConfirmedWriteCommand(DomainModel):
 
 class CreateAppointmentCommand(ConfirmedWriteCommand):
     customer_id: Identifier
-    vehicle_id: Identifier
+    vehicle_id: Identifier | None = None
     branch_id: Identifier
     service_id: Identifier
     start_at: datetime

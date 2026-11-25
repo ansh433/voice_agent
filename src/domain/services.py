@@ -176,14 +176,15 @@ class DefaultBusinessService:
                 entity="customer",
                 customer_id=command.customer_id,
             )
-        vehicle = await self._repository.get_vehicle(command.vehicle_id)
-        if vehicle is None:
-            _raise_not_found(
-                ErrorCode.VEHICLE_NOT_FOUND,
-                entity="vehicle",
-                vehicle_id=command.vehicle_id,
-            )
-        require_vehicle_owner(vehicle, customer.customer_id)
+        if command.vehicle_id is not None:
+            vehicle = await self._repository.get_vehicle(command.vehicle_id)
+            if vehicle is None:
+                _raise_not_found(
+                    ErrorCode.VEHICLE_NOT_FOUND,
+                    entity="vehicle",
+                    vehicle_id=command.vehicle_id,
+                )
+            require_vehicle_owner(vehicle, customer.customer_id)
 
         branch = await self._require_branch(command.branch_id)
         service = await self._require_service(command.service_id)

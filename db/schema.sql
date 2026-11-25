@@ -2,3 +2,4 @@
 
 -- Canonical schema entrypoint. The migration remains the source of truth.
 \ir migrations/20261008190000_initial_schema.up.sql
+\ir migrations/20261113170000_nullable_appointment_vehicle.up.sql

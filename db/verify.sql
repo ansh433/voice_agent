@@ -12,8 +12,8 @@ BEGIN
     END IF;
 
     SELECT count(*) INTO actual_count FROM service_types;
-    IF actual_count <> 10 THEN
-        RAISE EXCEPTION 'expected 10 services, found %', actual_count;
+    IF actual_count <> 6 THEN
+        RAISE EXCEPTION 'expected 6 services, found %', actual_count;
     END IF;
 
     SELECT count(*) INTO actual_count FROM customers;
@@ -168,7 +168,7 @@ BEGIN
             'cus_001',
             'veh_001',
             'bra_001',
-            'svc_008',
+            'svc_999',
             timestamptz '2027-01-15 10:00:00+05:30',
             timestamptz '2027-01-15 14:00:00+05:30',
             'scheduled',
