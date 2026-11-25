@@ -42,7 +42,6 @@ def _livekit_settings() -> LiveKitConnectionSettings:
         livekit_api_key="livekit-api-key",
         livekit_api_secret="livekit-api-secret-for-unit-tests",
         livekit_agent_name="motor-mitra-agent",
-        browser_auth_token="browser-auth-token-at-least-24-characters",
     )
 
 

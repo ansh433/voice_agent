@@ -1,0 +1,62 @@
+import pytest
+from pydantic import ValidationError
+
+from configuration import (
+    VoicePipelineSettings,
+    load_settings,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_load_settings_rejects_pool_min_above_max(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_JWT_SECRET", "app-jwt-secret-for-unit-tests-32-bytes")
+    monkeypatch.setenv("DATABASE_POOL_MIN_SIZE", "5")
+    monkeypatch.setenv("DATABASE_POOL_MAX_SIZE", "2")
+
+    with pytest.raises(ValueError, match="MIN_SIZE cannot exceed"):
+        load_settings()
+
+
+def test_load_settings_accepts_equal_pool_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_JWT_SECRET", "app-jwt-secret-for-unit-tests-32-bytes")
+    monkeypatch.setenv("DATABASE_POOL_MIN_SIZE", "3")
+    monkeypatch.setenv("DATABASE_POOL_MAX_SIZE", "3")
+
+    settings = load_settings()
+
+    assert settings.database_pool_min_size == settings.database_pool_max_size == 3
+
+
+def test_application_settings_require_a_jwt_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_JWT_SECRET", raising=False)
+    with pytest.raises(ValidationError):
+        load_settings()
+
+
+def test_voice_pipeline_defaults_are_the_frozen_stage_one_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for variable in (
+        "DEEPGRAM_MODEL",
+        "DEEPGRAM_LANGUAGE",
+        "GROQ_MODEL",
+        "ELEVEN_MODEL",
+        "ELEVEN_LANGUAGE",
+    ):
+        monkeypatch.delenv(variable, raising=False)
+
+    settings = VoicePipelineSettings(
+        _env_file=None,
+        deepgram_api_key="deepgram-test-key",
+        groq_api_key="groq-test-key",
+        eleven_api_key="eleven-test-key",
+        eleven_voice_id="test-voice-id",
+    )
+
+    assert settings.deepgram_model == "nova-3"
+    assert settings.deepgram_language == "multi"
+    assert settings.groq_model == "openai/gpt-oss-20b"
+    assert settings.eleven_model == "eleven_flash_v2_5"
+    assert settings.eleven_language == "hi"
+    assert "groq-test-key" not in repr(settings)

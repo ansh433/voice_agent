@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,15 +13,20 @@ from domain.repositories import BusinessRepository
 from .auth.router import router as auth_router
 from .dependencies import (
     get_app_settings,
+    get_browser_token_service,
     get_customer_auth_repository,
+    get_livekit_connection_settings,
 )
 from .health.router import router as health_router
+from .token.router import router as token_router
+from .token.service import BrowserTokenService
 
 
 def create_app(
     *,
     settings: LiveKitConnectionSettings | None = None,
     allowed_origins: Sequence[str] | None = None,
+    identifier_factory: Callable[[], str] | None = None,
     application_settings: Settings | None = None,
     auth_repository: BusinessRepository | None = None,
 ) -> FastAPI:
@@ -42,6 +47,17 @@ def create_app(
             allow_headers=["Authorization", "Content-Type"],
         )
 
+    token_service = BrowserTokenService(
+        resolved_settings,
+        **({"identifier_factory": identifier_factory} if identifier_factory is not None else {}),
+    )
+
+    async def provide_settings() -> LiveKitConnectionSettings:
+        return resolved_settings
+
+    async def provide_token_service() -> BrowserTokenService:
+        return token_service
+
     async def provide_application_settings() -> Settings:
         assert application_settings is not None
         return application_settings
@@ -50,10 +66,13 @@ def create_app(
         assert auth_repository is not None
         return auth_repository
 
+    app.dependency_overrides[get_livekit_connection_settings] = provide_settings
+    app.dependency_overrides[get_browser_token_service] = provide_token_service
     if application_settings is not None:
         app.dependency_overrides[get_app_settings] = provide_application_settings
     if auth_repository is not None:
         app.dependency_overrides[get_customer_auth_repository] = provide_auth_repository
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(token_router)
     return app

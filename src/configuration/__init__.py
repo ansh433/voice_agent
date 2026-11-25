@@ -42,7 +42,6 @@ class LiveKitConnectionSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    browser_auth_token: SecretStr = Field(min_length=24)
     web_allowed_origin: str = "http://localhost:5173"
 
 
