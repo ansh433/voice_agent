@@ -82,6 +82,21 @@ class PostgresBusinessRepository:
         return _customer_from_row(row) if row is not None else None
 
     @_translate_storage_errors
+    async def get_customer_auth_by_phone(self, phone: str) -> tuple[str, str] | None:
+        async with self._database.connection() as connection:
+            row = await connection.fetchrow(
+                """
+                SELECT customer_id, password_hash
+                FROM customers
+                WHERE phone = $1 AND password_hash IS NOT NULL
+                """,
+                phone,
+            )
+        if row is None:
+            return None
+        return str(row["customer_id"]), str(row["password_hash"])
+
+    @_translate_storage_errors
     async def list_branches(self, city: str | None = None) -> Sequence[Branch]:
         async with self._database.connection() as connection:
             rows = await connection.fetch(

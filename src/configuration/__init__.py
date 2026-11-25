@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     database_command_timeout_seconds: float = Field(default=2.0, gt=0)
     business_time_zone: str = "Asia/Kolkata"
     log_level: str = "INFO"
+    app_jwt_secret: SecretStr = Field(min_length=32)
+    app_jwt_ttl_seconds: int = Field(default=3600, gt=0)
 
 
 class LiveKitConnectionSettings(BaseSettings):
@@ -78,7 +80,7 @@ class LangfuseSettings(BaseSettings):
 
 def load_settings() -> Settings:
     """Load and validate application settings from the environment."""
-    settings = Settings()
+    settings = Settings()  # pyright: ignore[reportCallIssue]
     if settings.database_pool_min_size > settings.database_pool_max_size:
         msg = "DATABASE_POOL_MIN_SIZE cannot exceed DATABASE_POOL_MAX_SIZE"
         raise ValueError(msg)
