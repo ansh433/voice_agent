@@ -60,8 +60,7 @@ class Assistant(Agent):
     ) -> None:
         """Record each completed caller turn for confirmation safety."""
         if self._session_data is not None:
-            self._session_data.turn += 1
-            self._session_data.last_user_text = new_message.text_content or ""
+            self._session_data.caller_spoke(new_message.text_content or "")
         await super().on_user_turn_completed(turn_ctx, new_message)
 
     async def tts_node(
@@ -150,14 +149,17 @@ async def run_voice_session(
             raise
 
     customer = await business_service.get_customer(customer_id)
-    vehicles = await business_service.list_customer_vehicles(customer_id)
-    services = await business_service.list_services("bra_001")
+    branches = await business_service.list_branches("Mumbai")
+    branch = next((item for item in branches if item.branch_id == "bra_001"), None)
+    if branch is None:
+        raise RuntimeError("Andheri branch is unavailable")
+    services = await business_service.list_services(branch.branch_id)
     session_data = SessionData(
         customer_id=customer_id,
         first_name=customer.full_name.split(maxsplit=1)[0],
         preferred_language=customer.preferred_language,
-        vehicles=vehicles,
         services=services,
+        branch=branch,
     )
     business_now = SystemClock().now().astimezone(ZoneInfo(application_settings.business_time_zone))
 
