@@ -23,8 +23,6 @@ from .models import (
 class BusinessRepository(Protocol):
     """Async persistence contract implemented atomically by the storage layer."""
 
-    async def lookup_customer_by_phone(self, phone: str) -> Customer | None: ...
-
     async def get_customer_auth_by_phone(self, phone: str) -> tuple[str, str] | None: ...
 
     async def list_branches(self, city: str | None = None) -> Sequence[Branch]: ...
@@ -51,6 +49,7 @@ class BusinessRepository(Protocol):
         service_id: str,
         window_start: datetime,
         window_end: datetime,
+        ignore_appointment_id: str | None = None,
     ) -> Sequence[AppointmentInterval]: ...
 
     async def create_appointment(

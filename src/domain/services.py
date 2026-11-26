@@ -24,7 +24,6 @@ from .policies import (
     command_fingerprint,
     generate_available_slots,
     normalize_optional_text,
-    normalize_phone,
     require_confirmed,
     require_future,
     require_slot_cadence,
@@ -38,8 +37,6 @@ from .repositories import BusinessRepository
 
 @runtime_checkable
 class BusinessService(Protocol):
-    async def lookup_customer(self, phone: str) -> Customer: ...
-
     async def get_customer(self, customer_id: str) -> Customer: ...
 
     async def list_customer_vehicles(self, customer_id: str) -> tuple[Vehicle, ...]: ...
@@ -58,6 +55,7 @@ class BusinessService(Protocol):
         branch_id: str,
         service_id: str,
         on_date: date,
+        ignore_appointment_id: str | None = None,
     ) -> Availability: ...
 
     async def get_appointment(self, appointment_id: str) -> Appointment: ...
@@ -93,17 +91,6 @@ class DefaultBusinessService:
         self._repository = repository
         self._clock = clock or SystemClock()
         self._slot_interval_minutes = slot_interval_minutes
-
-    async def lookup_customer(self, phone: str) -> Customer:
-        normalized_phone = normalize_phone(phone)
-        customer = await self._repository.lookup_customer_by_phone(normalized_phone)
-        if customer is None:
-            _raise_not_found(
-                ErrorCode.CUSTOMER_NOT_FOUND,
-                entity="customer",
-                lookup="phone",
-            )
-        return customer
 
     async def get_customer(self, customer_id: str) -> Customer:
         normalized_customer_id = validate_identifier(customer_id, field_name="customer_id")
@@ -144,6 +131,7 @@ class DefaultBusinessService:
         branch_id: str,
         service_id: str,
         on_date: date,
+        ignore_appointment_id: str | None = None,
     ) -> Availability:
         normalized_branch_id = validate_identifier(branch_id, field_name="branch_id")
         normalized_service_id = validate_identifier(service_id, field_name="service_id")
@@ -158,6 +146,7 @@ class DefaultBusinessService:
             service.service_id,
             window_start,
             window_end,
+            ignore_appointment_id,
         )
         slots = generate_available_slots(
             branch=branch,

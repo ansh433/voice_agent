@@ -69,19 +69,6 @@ class PostgresBusinessRepository:
         self._database = database
 
     @_translate_storage_errors
-    async def lookup_customer_by_phone(self, phone: str) -> Customer | None:
-        async with self._database.connection() as connection:
-            row = await connection.fetchrow(
-                """
-                SELECT customer_id, full_name, phone, preferred_language
-                FROM customers
-                WHERE phone = $1
-                """,
-                phone,
-            )
-        return _customer_from_row(row) if row is not None else None
-
-    @_translate_storage_errors
     async def get_customer_auth_by_phone(self, phone: str) -> tuple[str, str] | None:
         async with self._database.connection() as connection:
             row = await connection.fetchrow(
@@ -261,6 +248,7 @@ class PostgresBusinessRepository:
         service_id: str,
         window_start: datetime,
         window_end: datetime,
+        ignore_appointment_id: str | None = None,
     ) -> Sequence[AppointmentInterval]:
         async with self._database.connection() as connection:
             rows = await connection.fetch(
@@ -272,12 +260,14 @@ class PostgresBusinessRepository:
                   AND status IN ('scheduled', 'confirmed')
                   AND start_at < $4
                   AND end_at > $3
+                  AND ($5::text IS NULL OR appointment_id <> $5)
                 ORDER BY start_at, end_at
                 """,
                 branch_id,
                 service_id,
                 window_start,
                 window_end,
+                ignore_appointment_id,
             )
         return tuple(
             AppointmentInterval(start_at=row["start_at"], end_at=row["end_at"]) for row in rows
