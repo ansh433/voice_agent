@@ -7,13 +7,23 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime, time
 from time import perf_counter
 from typing import Protocol
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from livekit.agents import RunContext, ToolError, function_tool, llm
 
-from domain import BusinessService, DomainError, ErrorCode, ServiceType
+from domain import (
+    AppointmentWriteOutcome,
+    BusinessService,
+    CreateAppointmentCommand,
+    DomainError,
+    ErrorCode,
+    ServiceType,
+    Vehicle,
+)
 
-from .state import SessionData
+from .speech import is_affirmative, is_negative
+from .state import PendingAction, SessionData
 
 ANDHERI_BRANCH_ID = "bra_001"
 ANDHERI_SHOP_NAME = "MotorMitra Andheri East"
@@ -185,7 +195,105 @@ def create_read_tools(
             ]
         }
 
-    return [list_services, check_slot, get_my_appointments]
+    @function_tool()
+    async def book_appointment(
+        ctx: RunContext[SessionData],
+        service_name: str,
+        appointment_date: str,
+        appointment_time: str,
+        vehicle: str | None = None,
+    ) -> dict[str, object]:
+        """Prepare a booking read-back without writing an appointment."""
+        selected_service = find_service(ctx.userdata.services, service_name)
+        if selected_service is None:
+            return {
+                "status": "unknown_service",
+                "options": [item.name for item in ctx.userdata.services],
+            }
+        selected_date, selected_time = _parse_slot(appointment_date, appointment_time)
+        selected_vehicle = _resolve_vehicle(ctx.userdata.vehicles, vehicle)
+        if selected_vehicle is None:
+            options = [_vehicle_label(item) for item in ctx.userdata.vehicles]
+            return {"status": "needs_vehicle", "options": options}
+        available = await _slot_available(
+            service,
+            event_logger,
+            selected_service,
+            selected_date,
+            selected_time,
+            timeout_seconds,
+        )
+        if not available:
+            return {"status": "slot_unavailable"}
+
+        idempotency_key = uuid4().hex
+        command = CreateAppointmentCommand(
+            confirmed=False,
+            idempotency_key=idempotency_key,
+            customer_id=ctx.userdata.customer_id,
+            vehicle_id=selected_vehicle.vehicle_id,
+            branch_id=ANDHERI_BRANCH_ID,
+            service_id=selected_service.service_id,
+            start_at=datetime.combine(
+                selected_date,
+                selected_time,
+                tzinfo=ZoneInfo("Asia/Kolkata"),
+            ),
+        )
+        summary = _booking_read_back(
+            selected_service.name,
+            selected_date,
+            selected_time,
+            _vehicle_label(selected_vehicle),
+        )
+        ctx.userdata.pending = PendingAction(
+            kind="book",
+            params={"command": command, "service_name": selected_service.name},
+            summary=summary,
+            created_turn=ctx.userdata.turn,
+            idempotency_key=idempotency_key,
+        )
+        return {"status": "needs_confirmation", "read_back": summary}
+
+    @function_tool()
+    async def confirm_pending_action(ctx: RunContext[SessionData]) -> dict[str, object]:
+        """Apply a pending booking after a later affirmative caller turn."""
+        pending = ctx.userdata.pending
+        if pending is None:
+            return {"status": "no_pending_action"}
+        if ctx.userdata.turn <= pending.created_turn:
+            return {"status": "needs_confirmation"}
+        if is_negative(ctx.userdata.last_user_text):
+            ctx.userdata.pending = None
+            return {"status": "declined"}
+        if not is_affirmative(ctx.userdata.last_user_text):
+            return {"status": "needs_confirmation"}
+
+        if pending.kind != "book":
+            return {"status": "unsupported_action"}
+        command = pending.params["command"]
+        if not isinstance(command, CreateAppointmentCommand):
+            return {"status": "unsupported_action"}
+        confirmed_command = command.model_copy(update={"confirmed": True})
+        outcome = await _execute_tool(
+            "confirm_pending_action",
+            lambda: service.create_appointment(confirmed_command),
+            event_logger,
+            timeout_seconds=timeout_seconds,
+        )
+        ctx.userdata.pending = None
+        return {
+            "status": "confirmed",
+            "message": _outcome_message(outcome, str(pending.params["service_name"])),
+        }
+
+    return [
+        list_services,
+        check_slot,
+        get_my_appointments,
+        book_appointment,
+        confirm_pending_action,
+    ]
 
 
 async def _service_summary(data: SessionData) -> dict[str, object]:
@@ -210,3 +318,69 @@ def _parse_slot(appointment_date: str, appointment_time: str) -> tuple[date, tim
     if len(appointment_time) != 5 or requested_time.second or requested_time.microsecond:
         raise ToolError("Use date YYYY-MM-DD and time HH:MM.")
     return requested_date, requested_time
+
+
+def _resolve_vehicle(vehicles: tuple[Vehicle, ...], requested: str | None) -> Vehicle | None:
+    if requested is None and len(vehicles) == 1:
+        return vehicles[0]
+    if requested is None:
+        return None
+    normalized = requested.casefold().strip()
+    matches = [
+        vehicle
+        for vehicle in vehicles
+        if normalized in _vehicle_label(vehicle).casefold()
+        or normalized == vehicle.registration_number.casefold()
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+async def _slot_available(
+    service: BusinessService,
+    event_logger: ToolEventLogger,
+    selected_service: ServiceType,
+    requested_date: date,
+    requested_time: time,
+    timeout_seconds: float,
+) -> bool:
+    availability = await _execute_tool(
+        "check_slot",
+        lambda: service.check_available_slots(
+            ANDHERI_BRANCH_ID,
+            selected_service.service_id,
+            requested_date,
+        ),
+        event_logger,
+        timeout_seconds=timeout_seconds,
+    )
+    timezone = ZoneInfo(availability.timezone)
+    return any(
+        slot.start_at.astimezone(timezone).date() == requested_date
+        and slot.start_at.astimezone(timezone).time().replace(second=0, microsecond=0)
+        == requested_time
+        for slot in availability.slots
+    )
+
+
+def _vehicle_label(vehicle: Vehicle) -> str:
+    return f"{vehicle.make} {vehicle.model} ({vehicle.registration_number})"
+
+
+def _booking_read_back(
+    service_name: str,
+    requested_date: date,
+    requested_time: time,
+    vehicle_label: str,
+) -> str:
+    return (
+        f"I can book {service_name} for {requested_date.strftime('%-d %B %Y')} at "
+        f"{requested_time.strftime('%-I:%M %p')} for your {vehicle_label}. Shall I confirm?"
+    )
+
+
+def _outcome_message(outcome: AppointmentWriteOutcome, service_name: str) -> str:
+    start_at = outcome.appointment.start_at.astimezone(ZoneInfo("Asia/Kolkata"))
+    return (
+        f"Your {service_name} appointment is booked for {start_at.strftime('%-d %B %Y')} "
+        f"at {start_at.strftime('%-I:%M %p')}."
+    )
