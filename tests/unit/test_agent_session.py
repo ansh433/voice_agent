@@ -85,7 +85,8 @@ def test_assistant_is_bilingual_voice_first_and_exposes_read_tools() -> None:
     assert assistant.instructions == MOTOR_MITRA_INSTRUCTIONS
     assert [tool.id for tool in assistant.tools] == [
         "list_services",
-        "check_available_slots",
+        "check_slot",
+        "get_my_appointments",
     ]
     assert "English, Hindi, or natural Hinglish" in MOTOR_MITRA_INSTRUCTIONS
     assert "Never say that a booking" in MOTOR_MITRA_INSTRUCTIONS

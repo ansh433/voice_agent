@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from datetime import date
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import date, datetime, time
 from time import perf_counter
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
-from livekit.agents import ToolError, function_tool, llm
+from livekit.agents import RunContext, ToolError, function_tool, llm
 
-from domain import BusinessService, DomainError, ErrorCode
+from domain import BusinessService, DomainError, ErrorCode, ServiceType
+
+from .state import SessionData
 
 ANDHERI_BRANCH_ID = "bra_001"
 ANDHERI_SHOP_NAME = "MotorMitra Andheri East"
@@ -84,6 +87,16 @@ def _safe_domain_message(error: DomainError) -> str:
     return "The service desk could not complete that lookup. Ask the user to verify the details."
 
 
+def find_service(services: Sequence[ServiceType], name: str) -> ServiceType | None:
+    """Find a service by exact name or one unique substring."""
+    normalized_name = name.casefold().strip()
+    exact = [service for service in services if service.name.casefold() == normalized_name]
+    if exact:
+        return exact[0]
+    matches = [service for service in services if normalized_name in service.name.casefold()]
+    return matches[0] if len(matches) == 1 else None
+
+
 def create_read_tools(
     service: BusinessService,
     event_logger: ToolEventLogger,
@@ -95,70 +108,105 @@ def create_read_tools(
         raise ValueError("timeout_seconds must be positive")
 
     @function_tool()
-    async def list_services() -> dict[str, object]:
-        """List services currently offered by the single MotorMitra Andheri East shop."""
-        services = await _execute_tool(
+    async def list_services(ctx: RunContext[SessionData]) -> dict[str, object]:
+        """List service names, durations, and prices when the caller needs them."""
+        return await _execute_tool(
             "list_services",
-            lambda: service.list_services(ANDHERI_BRANCH_ID),
+            lambda: _service_summary(ctx.userdata),
             event_logger,
             timeout_seconds=timeout_seconds,
         )
-        return {
-            "shop": ANDHERI_SHOP_NAME,
-            "services": [
-                {
-                    "service_id": item.service_id,
-                    "name": item.name,
-                    "duration_minutes": item.duration_minutes,
-                    "description": item.description,
-                    "base_price_inr": format(item.base_price, ".2f"),
-                }
-                for item in services
-            ],
-        }
 
     @function_tool()
-    async def check_available_slots(
-        service_id: str,
+    async def check_slot(
+        ctx: RunContext[SessionData],
+        service_name: str,
         appointment_date: str,
+        appointment_time: str,
     ) -> dict[str, object]:
-        """Check appointment slots for a service at MotorMitra Andheri East.
-
-        Args:
-            service_id: Stable service ID returned by list_services.
-            appointment_date: Requested shop-local date in YYYY-MM-DD format.
-        """
-        try:
-            requested_date = date.fromisoformat(appointment_date)
-        except ValueError as error:
-            event_logger.emit(
-                "tool_failed",
-                operation="check_available_slots",
-                error_code="invalid_date_format",
-            )
-            raise ToolError("Use a calendar date in YYYY-MM-DD format.") from error
-
+        """Check whether one named service slot is available."""
+        selected = find_service(ctx.userdata.services, service_name)
+        if selected is None:
+            return {
+                "status": "unknown_service",
+                "options": [item.name for item in ctx.userdata.services],
+            }
+        requested_date, requested_time = _parse_slot(appointment_date, appointment_time)
         availability = await _execute_tool(
-            "check_available_slots",
+            "check_slot",
             lambda: service.check_available_slots(
                 ANDHERI_BRANCH_ID,
-                service_id,
+                selected.service_id,
                 requested_date,
             ),
             event_logger,
             timeout_seconds=timeout_seconds,
         )
+        timezone = ZoneInfo(availability.timezone)
+        available = any(
+            slot.start_at.astimezone(timezone).date() == requested_date
+            and slot.start_at.astimezone(timezone).time().replace(second=0, microsecond=0)
+            == requested_time
+            for slot in availability.slots
+        )
+        return {"available": available}
+
+    @function_tool()
+    async def get_my_appointments(
+        ctx: RunContext[SessionData],
+        which: str = "upcoming",
+    ) -> dict[str, object]:
+        """List the caller's upcoming or past appointments without IDs."""
+        if which not in {"upcoming", "past"}:
+            raise ToolError("Choose upcoming or past appointments.")
+        appointments = await _execute_tool(
+            "get_my_appointments",
+            lambda: service.list_customer_appointments(ctx.userdata.customer_id),
+            event_logger,
+            timeout_seconds=timeout_seconds,
+        )
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        filtered = [
+            appointment
+            for appointment in appointments
+            if (appointment.start_at >= now) is (which == "upcoming")
+        ]
+        filtered.sort(key=lambda appointment: appointment.start_at, reverse=which == "past")
+        names = {item.service_id: item.name for item in ctx.userdata.services}
         return {
-            "service_id": availability.service_id,
-            "date": availability.on_date.isoformat(),
-            "timezone": availability.timezone,
-            "available_slots": [
+            "appointments": [
                 {
-                    "start_at": slot.start_at.isoformat(),
-                    "end_at": slot.end_at.isoformat(),
+                    "service": names.get(item.service_id, "Service"),
+                    "date": item.start_at.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+                    "time": item.start_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%H:%M"),
+                    "status": item.status.value,
                 }
-                for slot in availability.slots
-            ],
+                for item in filtered[:5]
+            ]
         }
 
-    return [list_services, check_available_slots]
+    return [list_services, check_slot, get_my_appointments]
+
+
+async def _service_summary(data: SessionData) -> dict[str, object]:
+    return {
+        "services": [
+            {
+                "name": item.name,
+                "duration": item.duration_minutes,
+                "price": format(item.base_price, ".2f"),
+            }
+            for item in data.services
+        ]
+    }
+
+
+def _parse_slot(appointment_date: str, appointment_time: str) -> tuple[date, time]:
+    try:
+        requested_date = date.fromisoformat(appointment_date)
+        requested_time = time.fromisoformat(appointment_time)
+    except ValueError as error:
+        raise ToolError("Use date YYYY-MM-DD and time HH:MM.") from error
+    if len(appointment_time) != 5 or requested_time.second or requested_time.microsecond:
+        raise ToolError("Use date YYYY-MM-DD and time HH:MM.")
+    return requested_date, requested_time
