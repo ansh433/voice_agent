@@ -126,8 +126,8 @@ async def test_check_available_slots_parses_date_and_returns_local_times() -> No
     result = await tool(
         ctx=_context(service),
         service_name="General Inspection",
-        appointment_date="2030-01-07",
-        appointment_time="10:00",
+        date="2030-01-07",
+        time="10:00",
     )
 
     assert service.availability_request == (
@@ -147,8 +147,8 @@ async def test_invalid_date_is_returned_as_a_tool_error() -> None:
         await tool(
             ctx=_context(service),
             service_name="General Inspection",
-            appointment_date="next Monday",
-            appointment_time="10:00",
+            date="next Monday",
+            time="10:00",
         )
 
 
@@ -161,8 +161,8 @@ async def test_unknown_service_returns_options_without_calling_availability() ->
     result = await tool(
         ctx=_context(service),
         service_name="oil",
-        appointment_date="2030-01-07",
-        appointment_time="10:00",
+        date="2030-01-07",
+        time="10:00",
     )
 
     assert result == {"status": "unknown_service", "options": ["General Inspection"]}

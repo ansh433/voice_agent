@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -11,7 +11,7 @@ import pytest
 
 from agent.speech import is_affirmative, is_negative
 from agent.state import SessionData
-from agent.tools import create_read_tools
+from agent.tools import create_read_tools, find_my_appointment
 from domain import (
     Appointment,
     AppointmentStatus,
@@ -39,6 +39,8 @@ class RecordingLogger:
 class BookingService:
     def __init__(self) -> None:
         self.confirmed_commands: list[object] = []
+        self.appointments: tuple[Appointment, ...] = ()
+        self.slot_available = True
 
     async def list_services(self, branch_id: str | None = None) -> tuple[ServiceType, ...]:
         return (_service(),)
@@ -49,41 +51,64 @@ class BookingService:
         service_id: str,
         on_date: date,
     ) -> Availability:
+        slots = (
+            AvailableSlot(
+                start_at=datetime.combine(on_date, time(10), tzinfo=INDIA),
+                end_at=datetime.combine(on_date, time(11), tzinfo=INDIA),
+            ),
+        ) if self.slot_available else ()
         return Availability(
             branch_id=branch_id,
             service_id=service_id,
             on_date=on_date,
             timezone="Asia/Kolkata",
-            slots=(
-                AvailableSlot(
-                    start_at=datetime.combine(on_date, time(10), tzinfo=INDIA),
-                    end_at=datetime.combine(on_date, time(11), tzinfo=INDIA),
-                ),
-            ),
+            slots=slots,
         )
 
     async def list_customer_appointments(self, customer_id: str) -> tuple[object, ...]:
-        return ()
+        return self.appointments
 
     async def create_appointment(self, command: object) -> AppointmentWriteOutcome:
         self.confirmed_commands.append(command)
         appointment_command = command
+        return self._outcome(appointment_command, WriteDisposition.CREATED)
+
+    async def reschedule_appointment(self, command: object) -> AppointmentWriteOutcome:
+        self.confirmed_commands.append(command)
+        return self._outcome(command, WriteDisposition.RESCHEDULED)
+
+    def _outcome(self, command: object, disposition: WriteDisposition) -> AppointmentWriteOutcome:
+        appointment_command = command
+        start_at = getattr(command, "new_start_at", None) or getattr(command, "start_at", None)
+        if start_at is None:
+            start_at = self.appointments[0].start_at
+        source = self.appointments[0] if not hasattr(command, "customer_id") else None
         appointment = Appointment(
             appointment_id="apt_new",
-            customer_id=appointment_command.customer_id,
-            vehicle_id=appointment_command.vehicle_id,
-            branch_id=appointment_command.branch_id,
-            service_id=appointment_command.service_id,
-            start_at=appointment_command.start_at,
-            end_at=appointment_command.start_at.replace(hour=11),
-            status=AppointmentStatus.CONFIRMED,
+            customer_id=(
+                source.customer_id if source is not None else appointment_command.customer_id
+            ),
+            vehicle_id=(
+                source.vehicle_id if source is not None else appointment_command.vehicle_id
+            ),
+            branch_id=(
+                source.branch_id if source is not None else appointment_command.branch_id
+            ),
+            service_id=(
+                source.service_id if source is not None else appointment_command.service_id
+            ),
+            start_at=start_at,
+            end_at=start_at + timedelta(hours=1),
+            status=AppointmentStatus.CANCELLED
+            if disposition is WriteDisposition.CANCELLED
+            else AppointmentStatus.CONFIRMED,
             idempotency_key=appointment_command.idempotency_key,
             version=1,
             created_at=datetime(2026, 1, 1, tzinfo=INDIA),
             updated_at=datetime(2026, 1, 1, tzinfo=INDIA),
         )
         return AppointmentWriteOutcome(
-            disposition=WriteDisposition.CREATED,
+            disposition=disposition,
             appointment=appointment,
             request_fingerprint="a" * 64,
         )
@@ -110,7 +135,34 @@ def _vehicle(vehicle_id: str, model: str) -> Vehicle:
     )
 
 
-def _context(*, vehicles: tuple[Vehicle, ...] = (_vehicle("veh_1", "Baleno"),)) -> object:
+def _appointment(customer_id: str = "cus_001", *, hour: int = 15) -> Appointment:
+    start_at = datetime.now(INDIA).replace(
+        hour=hour,
+        minute=0,
+        second=0,
+        microsecond=0,
+    ) + timedelta(days=1)
+    return Appointment(
+        appointment_id="apt_existing",
+        customer_id=customer_id,
+        vehicle_id="veh_1",
+        branch_id="bra_001",
+        service_id="svc_001",
+        start_at=start_at,
+        end_at=start_at + timedelta(hours=1),
+        status=AppointmentStatus.CONFIRMED,
+        idempotency_key="existing-key",
+        version=1,
+        created_at=datetime(2026, 1, 1, tzinfo=INDIA),
+        updated_at=datetime(2026, 1, 1, tzinfo=INDIA),
+    )
+
+
+def _context(
+    *,
+    vehicles: tuple[Vehicle, ...] = (_vehicle("veh_1", "Baleno"),),
+    appointments: tuple[Appointment, ...] = (),
+) -> object:
     return SimpleNamespace(
         userdata=SessionData(
             customer_id="cus_001",
@@ -118,6 +170,7 @@ def _context(*, vehicles: tuple[Vehicle, ...] = (_vehicle("veh_1", "Baleno"),)) 
             preferred_language=PreferredLanguage.HINGLISH,
             vehicles=vehicles,
             services=(_service(),),
+            appointments=appointments,
         )
     )
 
@@ -131,8 +184,8 @@ async def _prepare_booking(ctx: object, tools: dict[str, object]) -> dict[str, o
     return await tools["book_appointment"](
         ctx=ctx,
         service_name="inspection",
-        appointment_date="2030-01-07",
-        appointment_time="10:00",
+        date="2030-01-07",
+        time="10:00",
     )
 
 
@@ -217,3 +270,36 @@ async def test_multiple_vehicles_require_a_vehicle_choice() -> None:
 
     assert result["status"] == "needs_vehicle"
     assert result["options"] == ["Maruti Suzuki Baleno (MH01AA1)", "Maruti Suzuki Creta (MH01AA2)"]
+
+
+def test_find_my_appointment_single_match_ambiguous_and_not_found() -> None:
+    single = _context(appointments=(_appointment(),))
+    assert isinstance(find_my_appointment(single.userdata), Appointment)
+    assert find_my_appointment(single.userdata, date="2099-01-01") == {"status": "not_found"}
+
+    multiple = _context(appointments=(_appointment(hour=15), _appointment(hour=16)))
+    ambiguous = find_my_appointment(multiple.userdata)
+    assert ambiguous["status"] == "ambiguous"
+    assert len(ambiguous["options"]) == 2
+
+
+async def test_reschedule_to_taken_slot_is_refused() -> None:
+    service = BookingService()
+    service.appointments = (_appointment(),)
+    service.slot_available = False
+    tools = _tools(service)
+
+    result = await tools["reschedule_appointment"](
+        ctx=_context(appointments=service.appointments),
+        new_date="2030-01-07",
+        new_time="10:00",
+    )
+
+    assert result == {"status": "slot_unavailable"}
+    assert service.confirmed_commands == []
+
+
+def test_customer_cannot_resolve_another_customers_appointment() -> None:
+    context = _context(appointments=(_appointment("cus_002"),))
+
+    assert find_my_appointment(context.userdata) == {"status": "not_found"}
