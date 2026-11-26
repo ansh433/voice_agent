@@ -77,6 +77,10 @@ class BookingService:
         self.confirmed_commands.append(command)
         return self._outcome(command, WriteDisposition.RESCHEDULED)
 
+    async def cancel_appointment(self, command: object) -> AppointmentWriteOutcome:
+        self.confirmed_commands.append(command)
+        return self._outcome(command, WriteDisposition.CANCELLED)
+
     def _outcome(self, command: object, disposition: WriteDisposition) -> AppointmentWriteOutcome:
         appointment_command = command
         start_at = getattr(command, "new_start_at", None) or getattr(command, "start_at", None)
@@ -297,6 +301,23 @@ async def test_reschedule_to_taken_slot_is_refused() -> None:
 
     assert result == {"status": "slot_unavailable"}
     assert service.confirmed_commands == []
+
+
+async def test_cancel_then_confirm_writes_once() -> None:
+    service = BookingService()
+    service.appointments = (_appointment(),)
+    tools = _tools(service)
+    ctx = _context(appointments=service.appointments)
+
+    read_back = await tools["cancel_appointment"](ctx=ctx)
+    ctx.userdata.turn = 1
+    ctx.userdata.last_user_text = "haan"
+    result = await tools["confirm_pending_action"](ctx=ctx)
+
+    assert read_back["status"] == "needs_confirmation"
+    assert result["status"] == "confirmed"
+    assert len(service.confirmed_commands) == 1
+    assert service.confirmed_commands[0].confirmed is True
 
 
 def test_customer_cannot_resolve_another_customers_appointment() -> None:

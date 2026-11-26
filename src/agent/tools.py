@@ -16,6 +16,7 @@ from domain import (
     Appointment,
     AppointmentWriteOutcome,
     BusinessService,
+    CancelAppointmentCommand,
     CreateAppointmentCommand,
     DomainError,
     ErrorCode,
@@ -318,6 +319,45 @@ def create_read_tools(
         return {"status": "needs_confirmation", "read_back": summary}
 
     @function_tool()
+    async def cancel_appointment(
+        ctx: RunContext[SessionData],
+        date: str | None = None,
+        time: str | None = None,
+    ) -> dict[str, object]:
+        """Prepare a cancellation read-back without changing an appointment."""
+        await _caller_appointments(ctx.userdata, service, event_logger, timeout_seconds)
+        match = find_my_appointment(ctx.userdata, date=date, time=time)
+        if not isinstance(match, Appointment):
+            return match
+        selected_service = next(
+            (item for item in ctx.userdata.services if item.service_id == match.service_id),
+            "your service",
+        )
+        service_name = (
+            selected_service.name if isinstance(selected_service, ServiceType) else selected_service
+        )
+        start_at = match.start_at.astimezone(ZoneInfo("Asia/Kolkata"))
+        summary = (
+            f"I can cancel your {service_name} appointment on "
+            f"{start_at.strftime('%-d %B %Y')} at {start_at.strftime('%-I:%M %p')}. "
+            "Shall I confirm?"
+        )
+        command = CancelAppointmentCommand(
+            confirmed=False,
+            idempotency_key=uuid4().hex,
+            appointment_id=match.appointment_id,
+            expected_version=match.version,
+        )
+        ctx.userdata.pending = PendingAction(
+            kind="cancel",
+            params={"command": command, "service_name": service_name},
+            summary=summary,
+            created_turn=ctx.userdata.turn,
+            idempotency_key=command.idempotency_key,
+        )
+        return {"status": "needs_confirmation", "read_back": summary}
+
+    @function_tool()
     async def confirm_pending_action(ctx: RunContext[SessionData]) -> dict[str, object]:
         """Apply a pending booking after a later affirmative caller turn."""
         pending = ctx.userdata.pending
@@ -336,9 +376,11 @@ def create_read_tools(
             return {"status": "unsupported_action"}
         if pending.kind == "reschedule" and not isinstance(command, RescheduleAppointmentCommand):
             return {"status": "unsupported_action"}
+        if pending.kind == "cancel" and not isinstance(command, CancelAppointmentCommand):
+            return {"status": "unsupported_action"}
         if not isinstance(
             command,
-            (CreateAppointmentCommand, RescheduleAppointmentCommand),
+            (CreateAppointmentCommand, RescheduleAppointmentCommand, CancelAppointmentCommand),
         ):
             return {"status": "unsupported_action"}
         confirmed_command = command.model_copy(update={"confirmed": True})
@@ -360,6 +402,7 @@ def create_read_tools(
         get_my_appointments,
         book_appointment,
         reschedule_appointment,
+        cancel_appointment,
         confirm_pending_action,
     ]
 
@@ -501,6 +544,8 @@ async def _execute_pending_write(
         return await service.create_appointment(command)
     if kind == "reschedule" and isinstance(command, RescheduleAppointmentCommand):
         return await service.reschedule_appointment(command)
+    if kind == "cancel" and isinstance(command, CancelAppointmentCommand):
+        return await service.cancel_appointment(command)
     raise ValueError("unsupported pending action")
 
 
