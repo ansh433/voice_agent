@@ -60,3 +60,22 @@ def test_voice_pipeline_defaults_are_the_frozen_stage_one_baseline(
     assert settings.eleven_model == "eleven_flash_v2_5"
     assert settings.eleven_language == "hi"
     assert "groq-test-key" not in repr(settings)
+
+
+def test_groq_api_keys_are_returned_in_failover_order() -> None:
+    settings = VoicePipelineSettings(
+        _env_file=None,
+        deepgram_api_key="deepgram-test-key",
+        groq_api_key="groq-test-key-1",
+        groq_api_key_2="groq-test-key-2",
+        groq_api_key_3=None,
+        groq_api_key_4="groq-test-key-4",
+        eleven_api_key="eleven-test-key",
+        eleven_voice_id="test-voice-id",
+    )
+
+    assert settings.groq_api_keys == (
+        "groq-test-key-1",
+        "groq-test-key-2",
+        "groq-test-key-4",
+    )

@@ -54,11 +54,28 @@ class VoicePipelineSettings(BaseSettings):
     deepgram_model: str = "nova-3"
     deepgram_language: str = "multi"
     groq_api_key: SecretStr
+    groq_api_key_2: SecretStr | None = None
+    groq_api_key_3: SecretStr | None = None
+    groq_api_key_4: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
     eleven_api_key: SecretStr
     eleven_voice_id: str = Field(min_length=1)
     eleven_model: str = "eleven_flash_v2_5"
     eleven_language: str = "hi"
+
+    @property
+    def groq_api_keys(self) -> tuple[str, ...]:
+        """Return configured Groq keys in failover order."""
+        return tuple(
+            key.get_secret_value()
+            for key in (
+                self.groq_api_key,
+                self.groq_api_key_2,
+                self.groq_api_key_3,
+                self.groq_api_key_4,
+            )
+            if key is not None
+        )
 
 
 class LangfuseSettings(BaseSettings):

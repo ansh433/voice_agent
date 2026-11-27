@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import httpx2 as httpx
 from livekit.agents import (
+    DEFAULT_API_CONNECT_OPTIONS,
+    NOT_GIVEN,
     AgentSession,
+    APIConnectOptions,
+    APIStatusError,
+    NotGivenOr,
     TurnHandlingOptions,
     inference,
     llm,
@@ -31,6 +37,7 @@ DEEPGRAM_KEYTERMS = [
     "Andheri",
 ]
 LLM_TIMEOUT_SECONDS = 20.0
+logger = logging.getLogger(__name__)
 
 
 class STTFactory(Protocol):
@@ -91,6 +98,116 @@ def _create_groq_llm(*, model: str, api_key: str, timeout: httpx.Timeout) -> llm
             timeout=timeout,
         ),
     )
+
+
+class GroqFailoverLLM(llm.LLM[object]):
+    """Retry a Groq request with the next key only after a pre-response 429."""
+
+    def __init__(self, providers: tuple[llm.LLM[object], ...]) -> None:
+        super().__init__()
+        if not providers:
+            raise ValueError("at least one Groq provider is required")
+        self._providers = providers
+
+    @property
+    def model(self) -> str:
+        return self._providers[0].model
+
+    @property
+    def provider(self) -> str:
+        return "groq-failover"
+
+    def chat(
+        self,
+        *,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool] | None = None,
+        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
+        parallel_tool_calls: NotGivenOr[bool] = NOT_GIVEN,
+        tool_choice: NotGivenOr[llm.ToolChoice] = NOT_GIVEN,
+        extra_kwargs: NotGivenOr[dict[str, Any]] = NOT_GIVEN,
+    ) -> llm.LLMStream:
+        failover_conn_options = APIConnectOptions(
+            max_retry=0,
+            retry_interval=conn_options.retry_interval,
+            timeout=conn_options.timeout,
+        )
+        return GroqFailoverStream(
+            self,
+            providers=self._providers,
+            chat_ctx=chat_ctx,
+            tools=tools or [],
+            conn_options=failover_conn_options,
+            parallel_tool_calls=parallel_tool_calls,
+            tool_choice=tool_choice,
+            extra_kwargs=extra_kwargs,
+        )
+
+    async def aclose(self) -> None:
+        await asyncio.gather(*(provider.aclose() for provider in self._providers))
+
+
+class GroqFailoverStream(llm.LLMStream):
+    """Forward one provider stream and fail over before any response chunk."""
+
+    _llm_attempt_span_name = None
+
+    def __init__(
+        self,
+        llm_instance: GroqFailoverLLM,
+        *,
+        providers: tuple[llm.LLM[object], ...],
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool],
+        conn_options: APIConnectOptions,
+        parallel_tool_calls: NotGivenOr[bool],
+        tool_choice: NotGivenOr[llm.ToolChoice],
+        extra_kwargs: NotGivenOr[dict[str, Any]],
+    ) -> None:
+        super().__init__(  # pyright: ignore[reportUnknownMemberType]
+            llm_instance,
+            chat_ctx=chat_ctx,
+            tools=tools,
+            conn_options=conn_options,
+        )
+        self._providers = providers
+        self._parallel_tool_calls = parallel_tool_calls
+        self._tool_choice = tool_choice
+        self._extra_kwargs = extra_kwargs
+
+    async def _run(self) -> None:
+        for index, provider in enumerate(self._providers):
+            emitted_response = False
+            try:
+                stream = provider.chat(
+                    chat_ctx=self._chat_ctx,
+                    tools=self._tools,
+                    conn_options=APIConnectOptions(
+                        max_retry=0,
+                        retry_interval=self._conn_options.retry_interval,
+                        timeout=self._conn_options.timeout,
+                    ),
+                    parallel_tool_calls=self._parallel_tool_calls,
+                    tool_choice=cast(NotGivenOr[llm.ToolChoice], self._tool_choice),
+                    extra_kwargs=self._extra_kwargs,
+                )
+                async with stream:
+                    async for chunk in stream:
+                        if chunk.has_response():
+                            emitted_response = True
+                        self._event_ch.send_nowait(chunk)
+                return
+            except APIStatusError as error:
+                if (
+                    error.status_code != 429
+                    or emitted_response
+                    or index == len(self._providers) - 1
+                ):
+                    raise
+                logger.warning(
+                    "Groq key rate limited; trying failover key",
+                    extra={"key_index": index + 1},
+                )
 
 
 def _create_elevenlabs_tts(
@@ -177,10 +294,18 @@ def create_voice_pipeline(
         keyterm=list(DEEPGRAM_KEYTERMS),
         api_key=settings.deepgram_api_key.get_secret_value(),
     )
-    response_model = factories.llm(
-        model=settings.groq_model,
-        api_key=settings.groq_api_key.get_secret_value(),
-        timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS),
+    response_models = tuple(
+        factories.llm(
+            model=settings.groq_model,
+            api_key=api_key,
+            timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS),
+        )
+        for api_key in settings.groq_api_keys
+    )
+    response_model = (
+        response_models[0]
+        if len(response_models) == 1
+        else GroqFailoverLLM(response_models)
     )
     synthesizer = factories.tts(
         model=settings.eleven_model,
