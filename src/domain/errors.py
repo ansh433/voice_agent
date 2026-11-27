@@ -9,7 +9,6 @@ from types import MappingProxyType
 
 class ErrorCode(StrEnum):
     INVALID_IDENTIFIER = "invalid_identifier"
-    INVALID_PHONE = "invalid_phone"
     INVALID_DATE = "invalid_date"
     NAIVE_DATETIME = "naive_datetime"
     START_TIME_NOT_FUTURE = "start_time_not_future"

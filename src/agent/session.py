@@ -16,7 +16,7 @@ from configuration import (
     load_settings,
     load_voice_pipeline_settings,
 )
-from domain import BusinessService, DefaultBusinessService, SystemClock
+from domain import BusinessService, Clock, DefaultBusinessService, SystemClock
 from observability.langfuse import LangfuseTraceRuntime, setup_langfuse
 from storage import Database, PostgresBusinessRepository
 
@@ -30,13 +30,13 @@ from .pipeline import (
 from .prompts import MOTOR_MITRA_INSTRUCTIONS, build_prompt, greeting_for
 from .speech import CleanSpeechAgent
 from .state import SessionData
-from .tools import ToolEventLogger, create_read_tools
+from .tools import ToolEventLogger, create_tools
 
 PREWARMED_VAD_KEY = "motor_mitra_silero_vad"
 
 
 class Assistant(CleanSpeechAgent):
-    """MotorMitra assistant with the bounded read-only business tools."""
+    """MotorMitra assistant with the appointment tools."""
 
     def __init__(
         self,
@@ -44,11 +44,12 @@ class Assistant(CleanSpeechAgent):
         event_logger: ToolEventLogger,
         session_data: SessionData | None = None,
         instructions: str | None = None,
+        clock: Clock | None = None,
     ) -> None:
         self._session_data = session_data
         super().__init__(  # pyright: ignore[reportUnknownMemberType]
             instructions=instructions or MOTOR_MITRA_INSTRUCTIONS,
-            tools=create_read_tools(business_service, event_logger),
+            tools=create_tools(business_service, event_logger, clock=clock),
         )
 
     async def on_user_turn_completed(
@@ -60,6 +61,7 @@ class Assistant(CleanSpeechAgent):
         if self._session_data is not None:
             self._session_data.caller_spoke(new_message.text_content or "")
         await super().on_user_turn_completed(turn_ctx, new_message)
+
 
 async def start_business_service(
     settings: Settings | None = None,
@@ -96,7 +98,7 @@ async def run_voice_session(
     customer_id = resolve_customer_id(ctx)
     application_settings = load_settings()
     expected_identity = f"cust-{customer_id}"
-    if not ctx.is_fake_job():
+    if not is_console_mode(ctx):
         participant = await ctx.wait_for_participant()
         if participant.identity != expected_identity:
             ctx.shutdown("customer identity mismatch")
@@ -166,7 +168,11 @@ async def run_voice_session(
                 business_service,
                 event_logger,
                 session_data,
-                build_prompt(business_now, session_data),
+                build_prompt(
+                    business_now,
+                    session_data,
+                    application_settings.shop_phone_number,
+                ),
             ),
         )
         event_logger.emit("session_started", room_name=ctx.room.name)
@@ -204,8 +210,13 @@ def resolve_customer_id(ctx: JobContext) -> str:
         if isinstance(customer_id, str) and customer_id:
             return customer_id
 
-    if ctx.is_fake_job():
+    if is_console_mode(ctx):
         customer_id = os.getenv("DEV_CUSTOMER_ID")
         if customer_id:
             return customer_id
     raise RuntimeError("customer identity is missing from the LiveKit dispatch")
+
+
+def is_console_mode(ctx: JobContext) -> bool:
+    """Identify local or LiveKit browser-console jobs."""
+    return ctx.is_fake_job() or ctx.room.name.startswith("console-")

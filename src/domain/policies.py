@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -26,7 +25,6 @@ from .models import (
 )
 
 _IDENTIFIER_ADAPTER: TypeAdapter[str] = TypeAdapter(Identifier)
-_PHONE_SEPARATORS = re.compile(r"[\s().-]+")
 _WRITE_CONTROL_FIELDS = {"confirmed", "idempotency_key"}
 
 
@@ -41,20 +39,6 @@ def validate_identifier(value: str, *, field_name: str) -> str:
             f"{field_name} is invalid",
             details={"field": field_name},
         ) from error
-
-
-def normalize_phone(value: str) -> str:
-    """Normalize common phone formatting without guessing a country code."""
-
-    normalized = _PHONE_SEPARATORS.sub("", value.strip())
-    prefix = "+" if normalized.startswith("+") else ""
-    digits = normalized[1:] if prefix else normalized
-    if not digits.isdigit() or not 7 <= len(digits) <= 15:
-        raise DomainError(
-            ErrorCode.INVALID_PHONE,
-            "phone must contain 7 to 15 digits and may start with '+'",
-        )
-    return f"{prefix}{digits}"
 
 
 def normalize_optional_text(value: str | None, *, field_name: str) -> str | None:

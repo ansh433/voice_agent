@@ -1,4 +1,4 @@
-"""Tests for code-checked booking confirmation."""
+"""Tests for the write path: propose tools check, the confirmation step alone saves."""
 
 from __future__ import annotations
 
@@ -8,19 +8,23 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from livekit.agents import ModelSettings
 
-from agent.speech import is_affirmative, is_negative
-from agent.state import SessionData
-from agent.tools import create_read_tools, find_my_appointment
+from agent.confirmation import ConfirmOffer, decision_settings, read_back
+from agent.state import Offer, SaveOffer, SessionData
+from agent.tools import create_tools, find_my_appointment
 from domain import (
     Appointment,
     AppointmentStatus,
     AppointmentWriteOutcome,
     Availability,
     AvailableSlot,
+    Branch,
+    DomainError,
+    ErrorCode,
+    OpeningHours,
     PreferredLanguage,
     ServiceType,
-    Vehicle,
     WriteDisposition,
 )
 
@@ -41,6 +45,7 @@ class BookingService:
         self.confirmed_commands: list[object] = []
         self.appointments: tuple[Appointment, ...] = ()
         self.slot_available = True
+        self.fail_writes = False
 
     async def list_services(self, branch_id: str | None = None) -> tuple[ServiceType, ...]:
         return (_service(),)
@@ -50,13 +55,18 @@ class BookingService:
         branch_id: str,
         service_id: str,
         on_date: date,
+        ignore_appointment_id: str | None = None,
     ) -> Availability:
         slots = (
-            AvailableSlot(
-                start_at=datetime.combine(on_date, time(10), tzinfo=INDIA),
-                end_at=datetime.combine(on_date, time(11), tzinfo=INDIA),
-            ),
-        ) if self.slot_available else ()
+            (
+                AvailableSlot(
+                    start_at=datetime.combine(on_date, time(10), tzinfo=INDIA),
+                    end_at=datetime.combine(on_date, time(11), tzinfo=INDIA),
+                ),
+            )
+            if self.slot_available
+            else ()
+        )
         return Availability(
             branch_id=branch_id,
             service_id=service_id,
@@ -69,6 +79,8 @@ class BookingService:
         return self.appointments
 
     async def create_appointment(self, command: object) -> AppointmentWriteOutcome:
+        if self.fail_writes:
+            raise DomainError(ErrorCode.SLOT_CONFLICT, "slot was taken")
         self.confirmed_commands.append(command)
         appointment_command = command
         return self._outcome(appointment_command, WriteDisposition.CREATED)
@@ -95,9 +107,7 @@ class BookingService:
             vehicle_id=(
                 source.vehicle_id if source is not None else appointment_command.vehicle_id
             ),
-            branch_id=(
-                source.branch_id if source is not None else appointment_command.branch_id
-            ),
+            branch_id=(source.branch_id if source is not None else appointment_command.branch_id),
             service_id=(
                 source.service_id if source is not None else appointment_command.service_id
             ),
@@ -121,21 +131,10 @@ class BookingService:
 def _service() -> ServiceType:
     return ServiceType(
         service_id="svc_001",
-        name="General Inspection",
+        name="Cleaning Service",
         duration_minutes=60,
         description="Inspection",
         base_price=Decimal("999.00"),
-    )
-
-
-def _vehicle(vehicle_id: str, model: str) -> Vehicle:
-    return Vehicle(
-        vehicle_id=vehicle_id,
-        customer_id="cus_001",
-        registration_number=f"MH01AA{vehicle_id[-1]}",
-        make="Maruti Suzuki",
-        model=model,
-        year=2021,
     )
 
 
@@ -162,165 +161,270 @@ def _appointment(customer_id: str = "cus_001", *, hour: int = 15) -> Appointment
     )
 
 
-def _context(
-    *,
-    vehicles: tuple[Vehicle, ...] = (_vehicle("veh_1", "Baleno"),),
-    appointments: tuple[Appointment, ...] = (),
-) -> object:
+def _branch() -> Branch:
+    return Branch(
+        branch_id="bra_001",
+        name="MotorMitra Andheri East",
+        locality="Andheri East",
+        city="Mumbai",
+        opening_hours=tuple(
+            OpeningHours(weekday=weekday, opens_at="08:00", closes_at="20:00")
+            for weekday in range(7)
+        ),
+        supported_service_ids=("svc_001",),
+    )
+
+
+def _context() -> object:
     return SimpleNamespace(
         userdata=SessionData(
             customer_id="cus_001",
             first_name="Aarav",
             preferred_language=PreferredLanguage.HINGLISH,
-            vehicles=vehicles,
             services=(_service(),),
-            appointments=appointments,
+            branch=_branch(),
         )
     )
 
 
-def _tools(service: BookingService) -> dict[str, object]:
-    logger = RecordingLogger()
-    return {tool.id: tool for tool in create_read_tools(service, logger)}
+class AskedCaller:
+    """Stands in for LiveKit running the step: builds the real ConfirmOffer task for each
+    offer, so a test can play the caller's answer through its tools."""
+
+    def __init__(self) -> None:
+        self.tasks: list[ConfirmOffer] = []
+
+    async def __call__(self, ctx: object, offer: Offer, save: SaveOffer) -> dict[str, object]:
+        self.tasks.append(ConfirmOffer(offer, save, ctx.userdata))
+        return {"status": "asked"}
 
 
-async def _prepare_booking(ctx: object, tools: dict[str, object]) -> dict[str, object]:
-    return await tools["book_appointment"](
+def _tools(
+    service: BookingService,
+    logger: RecordingLogger | None = None,
+) -> tuple[dict[str, object], AskedCaller]:
+    asked = AskedCaller()
+    tools = create_tools(service, logger or RecordingLogger(), ask_caller=asked)
+    return {tool.id: tool for tool in tools}, asked
+
+
+async def _offer_booking(ctx: object, tools: dict[str, object], at: str = "10:00") -> object:
+    return await tools["propose_booking"](
         ctx=ctx,
-        service_name="inspection",
+        service_name="Cleaning Service",
         date="2030-01-07",
-        time="10:00",
+        time=at,
     )
 
 
-def test_confirmation_words_use_whole_word_matching() -> None:
-    assert is_affirmative("haan, kar do")
-    assert is_negative("nahi, cancel")
-    assert not is_affirmative("yesterday")
-    assert not is_negative("notice")
+def _caller_speaks(ctx: object, text: str = "haan") -> None:
+    ctx.userdata.caller_spoke(text)
 
 
-async def test_confirm_with_nothing_pending_is_refused() -> None:
-    tools = _tools(BookingService())
-    result = await tools["confirm_pending_action"](ctx=_context())
-
-    assert result == {"status": "no_pending_action"}
-
-
-async def test_same_turn_confirmation_is_refused() -> None:
+async def test_propose_writes_nothing_and_has_no_way_to_write() -> None:
     service = BookingService()
-    tools = _tools(service)
+    tools, asked = _tools(service)
+
+    result = await _offer_booking(_context(), tools)
+
+    assert result == {"status": "asked"}
+    assert len(asked.tasks) == 1
+    assert service.confirmed_commands == []
+    assert "confirm" not in tools
+
+
+async def test_yes_in_the_same_turn_as_the_offer_is_refused() -> None:
+    service = BookingService()
+    tools, asked = _tools(service)
     ctx = _context()
-    await _prepare_booking(ctx, tools)
-    ctx.userdata.last_user_text = "haan"
+    await _offer_booking(ctx, tools)
 
-    result = await tools["confirm_pending_action"](ctx=ctx)
+    result = await asked.tasks[0].confirm_offer()
 
-    assert result == {"status": "needs_confirmation"}
+    assert result == {"status": "wait_for_caller", "next": "Ask the caller and wait for an answer."}
+    assert not asked.tasks[0].done()
     assert service.confirmed_commands == []
 
 
-async def test_non_affirmative_reply_does_not_write() -> None:
+async def test_one_yes_writes_once_and_logs_the_words() -> None:
     service = BookingService()
-    tools = _tools(service)
+    logger = RecordingLogger()
+    tools, asked = _tools(service, logger)
     ctx = _context()
-    await _prepare_booking(ctx, tools)
-    ctx.userdata.turn = 1
-    ctx.userdata.last_user_text = "maybe"
+    await _offer_booking(ctx, tools)
+    _caller_speaks(ctx, "haan")
+    task = asked.tasks[0]
 
-    result = await tools["confirm_pending_action"](ctx=ctx)
+    await task.confirm_offer()
+    await task.confirm_offer()
 
-    assert result == {"status": "needs_confirmation"}
-    assert service.confirmed_commands == []
-
-
-async def test_haan_confirms_once_with_confirmed_command() -> None:
-    service = BookingService()
-    tools = _tools(service)
-    ctx = _context()
-    await _prepare_booking(ctx, tools)
-    ctx.userdata.turn = 1
-    ctx.userdata.last_user_text = "haan"
-
-    result = await tools["confirm_pending_action"](ctx=ctx)
-    second = await tools["confirm_pending_action"](ctx=ctx)
-
-    assert result["status"] == "confirmed"
-    assert second == {"status": "no_pending_action"}
+    assert task.done()
+    assert task.outcome == {
+        "status": "done",
+        "action": "book",
+        "service_name": "Cleaning Service",
+        "weekday": "Monday",
+        "date": "2030-01-07",
+        "time": "10:00",
+    }
     assert len(service.confirmed_commands) == 1
     assert service.confirmed_commands[0].confirmed is True
+    assert ("offer_confirmed", {"action": "book", "caller_said": "haan"}) in logger.events
 
 
-async def test_negative_reply_clears_pending_action() -> None:
+async def test_spoken_time_is_offered_and_saved_as_24_hour_time() -> None:
     service = BookingService()
-    tools = _tools(service)
+    tools, asked = _tools(service)
     ctx = _context()
-    await _prepare_booking(ctx, tools)
-    ctx.userdata.turn = 1
-    ctx.userdata.last_user_text = "nahi"
+    await _offer_booking(ctx, tools, at="10 AM")
+    _caller_speaks(ctx)
 
-    result = await tools["confirm_pending_action"](ctx=ctx)
+    await asked.tasks[0].confirm_offer()
 
-    assert result == {"status": "declined"}
-    assert ctx.userdata.pending is None
+    assert asked.tasks[0].outcome["time"] == "10:00"
+    assert service.confirmed_commands[0].start_at.strftime("%H:%M") == "10:00"
 
 
-async def test_multiple_vehicles_require_a_vehicle_choice() -> None:
+async def test_no_or_a_change_ends_the_step_without_writing() -> None:
     service = BookingService()
-    tools = _tools(service)
-    ctx = _context(vehicles=(_vehicle("veh_1", "Baleno"), _vehicle("veh_2", "Creta")))
+    tools, asked = _tools(service)
+    ctx = _context()
+    await _offer_booking(ctx, tools)
+    await _offer_booking(ctx, tools)
+    _caller_speaks(ctx, "nahi, 12 baje karo")
+    declined, changed = asked.tasks
 
-    result = await _prepare_booking(ctx, tools)
+    await declined.decline_offer()
+    await changed.change_offer(caller_wants="same day at 12 PM")
 
-    assert result["status"] == "needs_vehicle"
-    assert result["options"] == ["Maruti Suzuki Baleno (MH01AA1)", "Maruti Suzuki Creta (MH01AA2)"]
+    assert declined.outcome["status"] == "declined"
+    assert changed.outcome["status"] == "caller_wants_change"
+    assert changed.outcome["caller_wants"] == "same day at 12 PM"
+    assert service.confirmed_commands == []
+
+
+async def test_a_question_keeps_the_offer_open() -> None:
+    service = BookingService()
+    tools, asked = _tools(service)
+    ctx = _context()
+    await _offer_booking(ctx, tools)
+    _caller_speaks(ctx, "kitna time lagega?")
+
+    result = await asked.tasks[0].not_decided_yet()
+
+    assert result["offer_still_open"] is True
+    assert not asked.tasks[0].done()
+    assert service.confirmed_commands == []
+
+
+async def test_a_failed_save_ends_the_step_instead_of_leaving_it_open() -> None:
+    service = BookingService()
+    service.fail_writes = True
+    tools, asked = _tools(service)
+    ctx = _context()
+    await _offer_booking(ctx, tools)
+    _caller_speaks(ctx)
+
+    await asked.tasks[0].confirm_offer()
+
+    assert asked.tasks[0].done()
+    assert asked.tasks[0].outcome["status"] == "not_saved"
+
+
+def test_caller_turns_must_pick_a_tool_but_replies_after_a_tool_may_speak() -> None:
+    assert decision_settings(ModelSettings()).tool_choice == "required"
+    assert decision_settings(ModelSettings(tool_choice="auto")).tool_choice == "auto"
+
+
+@pytest.mark.parametrize(
+    ("language", "action", "expected"),
+    [
+        (
+            PreferredLanguage.ENGLISH,
+            "book",
+            "Cleaning Service is free on Monday 7 January, 10 AM. Shall I book it?",
+        ),
+        (
+            PreferredLanguage.HINGLISH,
+            "reschedule",
+            "Aapki Cleaning Service Monday 7 January, 10 AM par shift kar doon?",
+        ),
+        (
+            PreferredLanguage.HINDI,
+            "cancel",
+            "Aapki Monday 7 January, 10 AM wali Cleaning Service cancel kar doon?",
+        ),
+    ],
+)
+def test_read_back_is_built_by_code_from_the_offer(
+    language: PreferredLanguage, action: str, expected: str
+) -> None:
+    offer = Offer(action, "Cleaning Service", "2030-01-07", "10:00", object(), 0)  # type: ignore[arg-type]
+    data = _context().userdata
+    data.preferred_language = language
+
+    assert read_back(offer, data) == expected
+
+
+async def test_step_instructions_name_the_offer_in_spoken_form_and_prices() -> None:
+    service = BookingService()
+    service.appointments = (_appointment(),)
+    tools, asked = _tools(service)
+
+    await tools["propose_reschedule"](ctx=_context(), new_date="2030-01-07", new_time="10:00")
+
+    instructions = asked.tasks[0].instructions
+    assert "Move the caller's Cleaning Service appointment to Monday 7 January, 10 AM." in (
+        instructions
+    )
+    assert "Cleaning Service 999 rupees" in instructions
 
 
 def test_find_my_appointment_single_match_ambiguous_and_not_found() -> None:
-    single = _context(appointments=(_appointment(),))
-    assert isinstance(find_my_appointment(single.userdata), Appointment)
-    assert find_my_appointment(single.userdata, date="2099-01-01") == {"status": "not_found"}
+    single = (_appointment(),)
+    assert isinstance(find_my_appointment(single, "cus_001"), Appointment)
+    assert find_my_appointment(single, "cus_001", date="2099-01-01") == {"status": "not_found"}
 
-    multiple = _context(appointments=(_appointment(hour=15), _appointment(hour=16)))
-    ambiguous = find_my_appointment(multiple.userdata)
+    multiple = (_appointment(hour=15), _appointment(hour=16))
+    ambiguous = find_my_appointment(multiple, "cus_001")
     assert ambiguous["status"] == "ambiguous"
     assert len(ambiguous["options"]) == 2
 
 
-async def test_reschedule_to_taken_slot_is_refused() -> None:
+async def test_reschedule_to_a_taken_slot_is_not_offered() -> None:
     service = BookingService()
     service.appointments = (_appointment(),)
     service.slot_available = False
-    tools = _tools(service)
+    tools, asked = _tools(service)
 
-    result = await tools["reschedule_appointment"](
-        ctx=_context(appointments=service.appointments),
-        new_date="2030-01-07",
-        new_time="10:00",
+    result = await tools["propose_reschedule"](
+        ctx=_context(), new_date="2030-01-07", new_time="10:00"
     )
 
-    assert result == {"status": "slot_unavailable"}
-    assert service.confirmed_commands == []
+    assert result == {"available": False, "nearby_times": []}
+    assert asked.tasks == []
 
 
-async def test_cancel_then_confirm_writes_once() -> None:
+async def test_cancel_offer_then_yes_writes_once() -> None:
     service = BookingService()
     service.appointments = (_appointment(),)
-    tools = _tools(service)
-    ctx = _context(appointments=service.appointments)
+    tools, asked = _tools(service)
+    ctx = _context()
 
-    read_back = await tools["cancel_appointment"](ctx=ctx)
-    ctx.userdata.turn = 1
-    ctx.userdata.last_user_text = "haan"
-    result = await tools["confirm_pending_action"](ctx=ctx)
+    await tools["propose_cancel"](ctx=ctx)
+    _caller_speaks(ctx)
+    await asked.tasks[0].confirm_offer()
 
-    assert read_back["status"] == "needs_confirmation"
-    assert result["status"] == "confirmed"
+    assert asked.tasks[0].outcome["action"] == "cancel"
     assert len(service.confirmed_commands) == 1
     assert service.confirmed_commands[0].confirmed is True
 
 
-def test_customer_cannot_resolve_another_customers_appointment() -> None:
-    context = _context(appointments=(_appointment("cus_002"),))
+def test_blank_date_and_time_mean_not_given() -> None:
+    single = (_appointment(),)
 
-    assert find_my_appointment(context.userdata) == {"status": "not_found"}
+    assert isinstance(find_my_appointment(single, "cus_001", date="", time=" "), Appointment)
+
+
+def test_customer_cannot_resolve_another_customers_appointment() -> None:
+    assert find_my_appointment((_appointment("cus_002"),), "cus_001") == {"status": "not_found"}

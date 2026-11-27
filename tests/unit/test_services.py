@@ -45,10 +45,6 @@ class FakeBusinessRepository:
     ledger: dict[str, tuple[str, AppointmentWriteOutcome]] = field(default_factory=dict)
     next_appointment_number: int = 1
 
-    async def lookup_customer_by_phone(self, phone: str) -> Customer | None:
-        self.calls.append(f"lookup_customer:{phone}")
-        return self.customer if phone == self.customer.phone else None
-
     async def list_branches(self, city: str | None = None) -> Sequence[Branch]:
         self.calls.append(f"list_branches:{city}")
         if city is None or city.casefold() == self.branch.city.casefold():
@@ -71,9 +67,7 @@ class FakeBusinessRepository:
 
     async def list_customer_appointments(self, customer_id: str) -> Sequence[Appointment]:
         self.calls.append(f"list_customer_appointments:{customer_id}")
-        return tuple(
-            item for item in self.appointments.values() if item.customer_id == customer_id
-        )
+        return tuple(item for item in self.appointments.values() if item.customer_id == customer_id)
 
     async def get_vehicle(self, vehicle_id: str) -> Vehicle | None:
         self.calls.append(f"get_vehicle:{vehicle_id}")
@@ -97,6 +91,7 @@ class FakeBusinessRepository:
         service_id: str,
         window_start: datetime,
         window_end: datetime,
+        ignore_appointment_id: str | None = None,
     ) -> Sequence[AppointmentInterval]:
         self.calls.append(f"list_intervals:{branch_id}:{service_id}")
         return tuple(
@@ -360,17 +355,6 @@ def create_command(
     )
 
 
-async def test_customer_lookup_success_and_failure(
-    business_service: DefaultBusinessService,
-) -> None:
-    customer = await business_service.lookup_customer("+91 98765-43210")
-    assert customer.customer_id == "customer-1"
-
-    with pytest.raises(DomainError) as captured:
-        await business_service.lookup_customer("+91 11111 11111")
-    assert captured.value.code is ErrorCode.CUSTOMER_NOT_FOUND
-
-
 async def test_customer_id_reads_are_scoped_to_the_customer(
     business_service: DefaultBusinessService,
 ) -> None:
@@ -380,9 +364,7 @@ async def test_customer_id_reads_are_scoped_to_the_customer(
 
     assert customer.customer_id == "customer-1"
     assert [vehicle.vehicle_id for vehicle in vehicles] == ["vehicle-1"]
-    assert [appointment.appointment_id for appointment in appointments] == [
-        "appointment-existing"
-    ]
+    assert [appointment.appointment_id for appointment in appointments] == ["appointment-existing"]
 
 
 async def test_lists_branches_and_branch_services(

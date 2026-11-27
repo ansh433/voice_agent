@@ -1,4 +1,4 @@
-"""Unit coverage for the Stage 1 LiveKit voice composition."""
+"""Unit coverage for the LiveKit voice composition."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from typing import Any, cast
 
 import httpx2 as httpx
 import pytest
-from livekit.agents import AgentSession, JobProcess, inference, llm, stt, tts, vad
+from livekit.agents import AgentSession, JobProcess, inference, llm, metrics, stt, tts, vad
 from livekit.agents.voice.events import (
     AgentStateChangedEvent,
     CloseEvent,
     CloseReason,
     ConversationItemAddedEvent,
     ErrorEvent,
+    MetricsCollectedEvent,
     UserInputTranscribedEvent,
     UserStateChangedEvent,
 )
@@ -67,16 +68,19 @@ def _settings() -> VoicePipelineSettings:
         deepgram_model="nova-3",
         deepgram_language="multi",
         groq_api_key="groq-secret",
+        groq_api_key_2=None,
+        groq_api_key_3=None,
+        groq_api_key_4=None,
         groq_model="openai/gpt-oss-20b",
-        eleven_api_key="eleven-secret",
-        eleven_voice_id="voice-id",
-        eleven_model="eleven_flash_v2_5",
-        eleven_language="hi",
+        sarvam_api_key="sarvam-secret",
+        sarvam_tts_model="bulbul:v3",
+        sarvam_tts_speaker="shubh",
+        sarvam_tts_language="hi-IN",
     )
 
 
 @pytest.mark.unit
-def test_assistant_is_bilingual_voice_first_and_exposes_read_tools() -> None:
+def test_assistant_is_bilingual_voice_first_and_has_no_write_tool() -> None:
     assistant = Assistant(
         cast(BusinessService, object()),
         VoiceEventLogger(SessionIdentifiers(session_id="job", correlation_id="correlation")),
@@ -85,11 +89,13 @@ def test_assistant_is_bilingual_voice_first_and_exposes_read_tools() -> None:
     assert assistant.instructions == MOTOR_MITRA_INSTRUCTIONS
     assert [tool.id for tool in assistant.tools] == [
         "list_services",
-        "check_slot",
         "get_my_appointments",
-    ]
-    assert "English, Hindi, or natural Hinglish" in MOTOR_MITRA_INSTRUCTIONS
-    assert "Never say that a booking" in MOTOR_MITRA_INSTRUCTIONS
+        "propose_booking",
+        "propose_reschedule",
+        "propose_cancel",
+    ]  # no write tool: only the confirmation step can save
+    assert "Reply in the caller's language" in MOTOR_MITRA_INSTRUCTIONS
+    assert "Never say a booking, change or cancellation is done" in MOTOR_MITRA_INSTRUCTIONS
     assert "Namaste" in WELCOME_GREETING
 
 
@@ -128,15 +134,15 @@ def test_pipeline_factory_passes_pinned_provider_configuration() -> None:
     }
     assert calls["llm"]["model"] == "openai/gpt-oss-20b"
     assert calls["llm"]["api_key"] == "groq-secret"
+    assert calls["llm"]["reasoning_effort"] == "low"
     timeout = calls["llm"]["timeout"]
     assert isinstance(timeout, httpx.Timeout)
     assert timeout.read == LLM_TIMEOUT_SECONDS
     assert calls["tts"] == {
-        "model": "eleven_flash_v2_5",
-        "language": "hi",
-        "voice_id": "voice-id",
-        "api_key": "eleven-secret",
-        "sync_alignment": True,
+        "model": "bulbul:v3",
+        "language": "hi-IN",
+        "speaker": "shubh",
+        "api_key": "sarvam-secret",
     }
 
 
@@ -212,6 +218,25 @@ def test_event_logging_covers_timeline_with_shared_correlation(
     fake_session.handlers["error"](
         ErrorEvent(error=RuntimeError("api-key-never-log"), source=object())
     )
+    fake_session.handlers["metrics_collected"](
+        MetricsCollectedEvent(
+            metrics=metrics.LLMMetrics(
+                label="groq.LLM",
+                request_id="request-1",
+                timestamp=1.0,
+                duration=0.6,
+                ttft=0.2,
+                cancelled=False,
+                completion_tokens=20,
+                prompt_tokens=100,
+                prompt_cached_tokens=0,
+                reasoning_tokens=8,
+                total_tokens=128,
+                tokens_per_second=40.0,
+            ),
+            created_at=1.6,
+        )
+    )
     fake_session.handlers["close"](CloseEvent(reason=CloseReason.PARTICIPANT_DISCONNECTED))
 
     payloads = [json.loads(record.getMessage()) for record in caplog.records]
@@ -222,6 +247,7 @@ def test_event_logging_covers_timeline_with_shared_correlation(
         "conversation_item",
         "conversation_item",
         "session_error",
+        "llm_metrics",
         "session_closed",
     ]
     assert payloads[2]["transcript"] == "Saturday ko service"
@@ -237,6 +263,7 @@ def test_event_logging_covers_timeline_with_shared_correlation(
         "text": "Kaunsi service chahiye?",
         "interrupted": False,
     }
+    assert payloads[-2]["reasoning_tokens"] == 8
     assert payloads[-1]["reason"] == "participant_disconnected"
     assert all(record.session_id == "job-2" for record in caplog.records)
     assert all(record.correlation_id == "correlation-2" for record in caplog.records)
