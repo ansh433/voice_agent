@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 import httpx2 as httpx
 from livekit.agents import (
@@ -22,7 +22,7 @@ from livekit.agents import (
     tts,
     vad,
 )
-from livekit.plugins import deepgram, elevenlabs, groq
+from livekit.plugins import deepgram, groq, sarvam
 
 from configuration import VoicePipelineSettings
 
@@ -37,6 +37,7 @@ DEEPGRAM_KEYTERMS = [
     "Andheri",
 ]
 LLM_TIMEOUT_SECONDS = 20.0
+type ReasoningEffort = Literal["low", "medium", "high"]
 logger = logging.getLogger(__name__)
 
 
@@ -56,6 +57,7 @@ class LLMFactory(Protocol):
         *,
         model: str,
         api_key: str,
+        reasoning_effort: ReasoningEffort,
         timeout: httpx.Timeout,
     ) -> llm.LLM[object]: ...
 
@@ -68,9 +70,8 @@ class TTSFactory(Protocol):
         *,
         model: str,
         language: str,
-        voice_id: str,
+        speaker: str,
         api_key: str,
-        sync_alignment: bool,
     ) -> tts.TTS[object]: ...
 
 
@@ -89,12 +90,19 @@ def _create_deepgram_stt(
     )
 
 
-def _create_groq_llm(*, model: str, api_key: str, timeout: httpx.Timeout) -> llm.LLM[object]:
+def _create_groq_llm(
+    *,
+    model: str,
+    api_key: str,
+    reasoning_effort: ReasoningEffort,
+    timeout: httpx.Timeout,
+) -> llm.LLM[object]:
     return cast(
         llm.LLM[object],
         groq.LLM(
             model=model,
             api_key=api_key,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
         ),
     )
@@ -210,22 +218,20 @@ class GroqFailoverStream(llm.LLMStream):
                 )
 
 
-def _create_elevenlabs_tts(
+def _create_sarvam_tts(
     *,
     model: str,
     language: str,
-    voice_id: str,
+    speaker: str,
     api_key: str,
-    sync_alignment: bool,
 ) -> tts.TTS[object]:
     return cast(
         tts.TTS[object],
-        elevenlabs.TTS(
+        sarvam.TTS(
             model=model,
-            language=language,
-            voice_id=voice_id,
+            target_language_code=language,
+            speaker=speaker,
             api_key=api_key,
-            sync_alignment=sync_alignment,
         ),
     )
 
@@ -236,7 +242,7 @@ class ProviderFactories:
 
     stt: STTFactory = _create_deepgram_stt
     llm: LLMFactory = _create_groq_llm
-    tts: TTSFactory = _create_elevenlabs_tts
+    tts: TTSFactory = _create_sarvam_tts
     turn_detector: TurnDetectorFactory = inference.TurnDetector
 
 
@@ -282,37 +288,42 @@ class VoicePipeline:
                 event_logger.emit("providers_closed", reason=reason)
 
 
+def create_response_model(
+    settings: VoicePipelineSettings,
+    *,
+    factories: ProviderFactories = DEFAULT_PROVIDER_FACTORIES,
+) -> llm.LLM[object]:
+    """Create the Groq model, wrapped for key failover when several keys exist."""
+    response_models = tuple(
+        factories.llm(
+            model=settings.groq_model,
+            api_key=api_key,
+            reasoning_effort="low",
+            timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS),
+        )
+        for api_key in settings.groq_api_keys
+    )
+    return response_models[0] if len(response_models) == 1 else GroqFailoverLLM(response_models)
+
+
 def create_voice_pipeline(
     settings: VoicePipelineSettings,
     *,
     factories: ProviderFactories = DEFAULT_PROVIDER_FACTORIES,
 ) -> VoicePipeline:
-    """Create the fixed Stage 1 cascaded provider pipeline without network calls."""
+    """Create the STT, LLM and TTS providers for one session without network calls."""
     recognizer = factories.stt(
         model=settings.deepgram_model,
         language=settings.deepgram_language,
         keyterm=list(DEEPGRAM_KEYTERMS),
         api_key=settings.deepgram_api_key.get_secret_value(),
     )
-    response_models = tuple(
-        factories.llm(
-            model=settings.groq_model,
-            api_key=api_key,
-            timeout=httpx.Timeout(LLM_TIMEOUT_SECONDS),
-        )
-        for api_key in settings.groq_api_keys
-    )
-    response_model = (
-        response_models[0]
-        if len(response_models) == 1
-        else GroqFailoverLLM(response_models)
-    )
+    response_model = create_response_model(settings, factories=factories)
     synthesizer = factories.tts(
-        model=settings.eleven_model,
-        language=settings.eleven_language,
-        voice_id=settings.eleven_voice_id,
-        api_key=settings.eleven_api_key.get_secret_value(),
-        sync_alignment=True,
+        model=settings.sarvam_tts_model,
+        language=settings.sarvam_tts_language,
+        speaker=settings.sarvam_tts_speaker,
+        api_key=settings.sarvam_api_key.get_secret_value(),
     )
     return VoicePipeline(stt=recognizer, llm=response_model, tts=synthesizer)
 
@@ -326,6 +337,11 @@ def create_turn_handling_options(
         "turn_detection": detector_factory(),
         "interruption": {"enabled": True},
     }
+
+
+# Tool rounds in one agent reply. Each "different time, please" in a confirmation hands back to
+# the agent for another propose call, so the default of 3 would stop a second change of mind.
+MAX_TOOL_STEPS = 5
 
 
 def create_agent_session(
@@ -342,6 +358,8 @@ def create_agent_session(
         tts=pipeline.tts,
         vad=vad_model,
         turn_handling=create_turn_handling_options(detector_factory=detector_factory),
-        use_tts_aligned_transcript=True,
+        max_tool_steps=MAX_TOOL_STEPS,
+        # Sarvam streams audio without word timestamps, so transcripts follow sentences.
+        use_tts_aligned_transcript=False,
         userdata=userdata,
     )

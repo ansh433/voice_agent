@@ -1175,9 +1175,6 @@ codecs = [
 deepgram = [
     { name = "livekit-plugins-deepgram" },
 ]
-elevenlabs = [
-    { name = "livekit-plugins-elevenlabs" },
-]
 groq = [
     { name = "livekit-plugins-groq" },
 ]
@@ -1186,6 +1183,9 @@ images = [
 ]
 openai = [
     { name = "livekit-plugins-openai" },
+]
+sarvam = [
+    { name = "livekit-plugins-sarvam" },
 ]
 silero = [
     { name = "livekit-plugins-silero" },
@@ -1270,18 +1270,6 @@ wheels = [
 ]
 
 [[package]]
-name = "livekit-plugins-elevenlabs"
-version = "1.8.9"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "livekit-agents", extra = ["codecs"] },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/80/9b/d0a360e32151cedabb2c5ae9b4c3bbbf1892fb679f0b4aed7730cdcca8dc/livekit_plugins_elevenlabs-1.8.9.tar.gz", hash = "sha256:ca0475ca49aa830bb5577c6ae5ea3ec3554efdf095e30cfd8da884a9ddcdd39a", size = 25842, upload-time = "2026-10-24T02:33:23.654Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/45/8be1a3eac81b99c96efa5df77adacbceb3a2739426db3654e14d45143447/livekit_plugins_elevenlabs-1.8.9-py3-none-any.whl", hash = "sha256:e09c5edb414d58ab36cc90115d63af8a1dcad818a49893e0398ee91b6e43b1b3", size = 27713, upload-time = "2026-10-24T02:33:22.286Z" },
-]
-
-[[package]]
 name = "livekit-plugins-groq"
 version = "1.8.9"
 source = { registry = "https://pypi.org/simple" }
@@ -1308,6 +1296,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/4f/ab/424a0e6af1be140d39fb6a9a8efba5b533bcf380ff079dce93cdea414ad6/livekit_plugins_openai-1.8.9.tar.gz", hash = "sha256:28f87c225647d08448b13a3a3febb58ab523f1f9333057fa82b5097bc3e41d8b", size = 37643, upload-time = "2026-10-24T02:34:20.922Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/e7/cf1939e7bc7de2b82e66108329cf247a817cb5d77c9a43a6266e49a6c965/livekit_plugins_openai-1.8.9-py3-none-any.whl", hash = "sha256:b7e945398c88a0fb689b8aa309cf6cf1ec1bf54b0cf674f534e58042ea1d47c2", size = 44182, upload-time = "2026-10-24T02:34:19.39Z" },
+]
+
+[[package]]
+name = "livekit-plugins-sarvam"
+version = "1.8.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx2" },
+    { name = "livekit-agents", extra = ["codecs", "openai"] },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f6/9f/1f341501121c4eb1b0a605a04835e658c73f42166363b376af5bd6d6b121/livekit_plugins_sarvam-1.8.9.tar.gz", hash = "sha256:0fa9aa03b68ac514037e60b65dee175db303dd66da6541b1af74e57f5bed5aa5", size = 50741, upload-time = "2026-10-24T02:34:45.5Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/f3/ea0fccefb2661c821b25cc9d2cedb84e87a8e005a183f5a315dacb9d558e/livekit_plugins_sarvam-1.8.9-py3-none-any.whl", hash = "sha256:7c78874769de07a71e08566b287488ea078bc606cface2306450654955450b1f", size = 55136, upload-time = "2026-10-24T02:34:44.087Z" },
 ]
 
 [[package]]
@@ -1479,8 +1481,12 @@ dependencies = [
     { name = "asyncpg" },
     { name = "deepeval" },
     { name = "fastapi" },
+    { name = "httpx2" },
     { name = "langfuse" },
-    { name = "livekit-agents", extra = ["deepgram", "elevenlabs", "groq", "silero"] },
+    { name = "livekit" },
+    { name = "livekit-agents", extra = ["deepgram", "groq", "sarvam", "silero"] },
+    { name = "livekit-api" },
+    { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1504,8 +1510,12 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30,<1" },
     { name = "deepeval", specifier = ">=4.3.1" },
     { name = "fastapi", specifier = ">=0.118,<1" },
+    { name = "httpx2", specifier = ">=2.16.0,<3" },
     { name = "langfuse", specifier = ">=4,<5" },
-    { name = "livekit-agents", extras = ["deepgram", "elevenlabs", "groq", "silero"], specifier = "~=1.8" },
+    { name = "livekit", specifier = ">=1.1.21,<2" },
+    { name = "livekit-agents", extras = ["deepgram", "groq", "sarvam", "silero"], specifier = "~=1.8" },
+    { name = "livekit-api", specifier = ">=1.2.1,<2" },
+    { name = "opentelemetry-api", specifier = ">=1.45.1,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.38,<2" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "pydantic-settings", specifier = ">=2.10,<3" },

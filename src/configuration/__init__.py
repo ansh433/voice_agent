@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     database_acquire_timeout_seconds: float = Field(default=2.0, gt=0)
     database_command_timeout_seconds: float = Field(default=2.0, gt=0)
     business_time_zone: str = "Asia/Kolkata"
+    shop_phone_number: str = "+91 22 5550 1234"
     log_level: str = "INFO"
     app_jwt_secret: SecretStr = Field(min_length=32)
     app_jwt_ttl_seconds: int = Field(default=3600, gt=0)
@@ -46,7 +47,7 @@ class LiveKitConnectionSettings(BaseSettings):
 
 
 class VoicePipelineSettings(BaseSettings):
-    """Pinned provider configuration for the Stage 1 voice pipeline."""
+    """Pinned provider configuration for the voice pipeline."""
 
     model_config = ENV_FILE_SETTINGS
 
@@ -58,10 +59,10 @@ class VoicePipelineSettings(BaseSettings):
     groq_api_key_3: SecretStr | None = None
     groq_api_key_4: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-20b"
-    eleven_api_key: SecretStr
-    eleven_voice_id: str = Field(min_length=1)
-    eleven_model: str = "eleven_flash_v2_5"
-    eleven_language: str = "hi"
+    sarvam_api_key: SecretStr
+    sarvam_tts_model: str = Field(default="bulbul:v3", min_length=1)
+    sarvam_tts_speaker: str = Field(default="shubh", min_length=1)
+    sarvam_tts_language: str = Field(default="hi-IN", min_length=1)
 
     @property
     def groq_api_keys(self) -> tuple[str, ...]:
