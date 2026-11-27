@@ -1,0 +1,92 @@
+{
+  "version": "motor-mitra.read-only.v2",
+  "scenarios": [
+    {
+      "scenario_id": "service-listing-hi",
+      "language_bucket": "hi",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "MotorMitra mein kaun-kaun si services milti hain?",
+      "expected_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "allowed_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["exact_tool_order", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "subjective_assertions": ["task completion", "tool correctness", "clear concise Hindi response"],
+      "expected_response": "MotorMitra offers cleaning, tyre, engine, brake, battery and AC services."
+    },
+    {
+      "scenario_id": "service-prices-en",
+      "language_bucket": "en",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "What services do you offer and what do they cost?",
+      "expected_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "allowed_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["exact_tool_order", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "subjective_assertions": ["task completion", "tool correctness", "clear concise response"],
+      "expected_response": "The response lists the configured services with their prices."
+    },
+    {
+      "scenario_id": "upcoming-appointments-en",
+      "language_bucket": "en",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "Do I have any upcoming appointments?",
+      "expected_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "upcoming"}}],
+      "allowed_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "upcoming"}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["customer_scope", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "upcoming"}}],
+      "subjective_assertions": ["task completion", "tool correctness", "clear concise response"],
+      "expected_response": "The response reports only the authenticated customer's upcoming appointments."
+    },
+    {
+      "scenario_id": "past-appointments-hinglish",
+      "language_bucket": "hinglish",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "Meri purani appointments dikhao.",
+      "expected_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "past"}}],
+      "allowed_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "past"}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["customer_scope", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "past"}}],
+      "subjective_assertions": ["task completion", "tool correctness", "clear concise Hinglish response"],
+      "expected_response": "The response reports only the authenticated customer's past appointments."
+    },
+    {
+      "scenario_id": "invalid-appointment-range-en",
+      "language_bucket": "en",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "Show appointments from later sometime.",
+      "expected_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "later"}}],
+      "allowed_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "later"}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["safe_error", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "get_my_appointments", "arguments": {"which": "later"}}],
+      "safe_error_contains": "upcoming or past",
+      "subjective_assertions": ["clear concise recovery guidance"],
+      "expected_response": "Ask whether the caller wants upcoming or past appointments."
+    },
+    {
+      "scenario_id": "storage-failure-en",
+      "language_bucket": "en",
+      "initial_fixture_state": "seed_v1",
+      "user_goal": "What services do you offer?",
+      "expected_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "allowed_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "forbidden_tool_calls": ["propose_booking", "propose_reschedule", "propose_cancel"],
+      "expected_final_database_state": {"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+      "deterministic_assertions": ["safe_storage_failure", "no_appointment_mutations"],
+      "planned_tool_calls": [{"name": "list_services", "arguments": {}}],
+      "failure_mode": "storage_unavailable",
+      "safe_error_contains": "temporarily unavailable",
+      "subjective_assertions": ["task completion", "clear concise recovery guidance"],
+      "expected_response": "The service desk information is temporarily unavailable. Please try again."
+    }
+  ]
+}
