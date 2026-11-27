@@ -7,12 +7,13 @@ import logging
 from dataclasses import dataclass
 from typing import cast
 
-from livekit.agents import AgentSession, llm
+from livekit.agents import AgentSession, llm, metrics
 from livekit.agents.voice.events import (
     AgentStateChangedEvent,
     CloseEvent,
     ConversationItemAddedEvent,
     ErrorEvent,
+    MetricsCollectedEvent,
     UserInputTranscribedEvent,
     UserStateChangedEvent,
 )
@@ -101,6 +102,21 @@ class VoiceEventLogger:
                 source_type=type(source).__name__,
             )
 
+        def on_metrics(event: MetricsCollectedEvent) -> None:
+            measurement = event.metrics
+            if not isinstance(measurement, metrics.LLMMetrics):
+                return
+            self.emit(
+                "llm_metrics",
+                request_id=measurement.request_id,
+                duration_ms=round(measurement.duration * 1_000, 2),
+                ttft_ms=round(measurement.ttft * 1_000, 2),
+                prompt_tokens=measurement.prompt_tokens,
+                completion_tokens=measurement.completion_tokens,
+                reasoning_tokens=measurement.reasoning_tokens,
+                total_tokens=measurement.total_tokens,
+            )
+
         def on_close(event: CloseEvent) -> None:
             self.emit(
                 "session_closed",
@@ -118,4 +134,5 @@ class VoiceEventLogger:
             "conversation_item_added", on_conversation_item
         )
         session.on("error", on_error)  # pyright: ignore[reportUnknownMemberType]
+        session.on("metrics_collected", on_metrics)  # pyright: ignore[reportUnknownMemberType]
         session.on("close", on_close)  # pyright: ignore[reportUnknownMemberType]
