@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterable, AsyncIterator
 from typing import cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from livekit import rtc
-from livekit.agents import Agent, JobContext, ModelSettings, llm, vad
+from livekit.agents import JobContext, llm, vad
 
 from configuration import (
     Settings,
@@ -30,14 +28,14 @@ from .pipeline import (
     create_voice_pipeline,
 )
 from .prompts import MOTOR_MITRA_INSTRUCTIONS, build_prompt, greeting_for
-from .speech import clean_tts_stream
+from .speech import CleanSpeechAgent
 from .state import SessionData
 from .tools import ToolEventLogger, create_read_tools
 
 PREWARMED_VAD_KEY = "motor_mitra_silero_vad"
 
 
-class Assistant(Agent):
+class Assistant(CleanSpeechAgent):
     """MotorMitra assistant with the bounded read-only business tools."""
 
     def __init__(
@@ -62,20 +60,6 @@ class Assistant(Agent):
         if self._session_data is not None:
             self._session_data.caller_spoke(new_message.text_content or "")
         await super().on_user_turn_completed(turn_ctx, new_message)
-
-    async def tts_node(
-        self,
-        text: AsyncIterable[str],
-        model_settings: ModelSettings,
-    ) -> AsyncIterator[rtc.AudioFrame]:
-        """Clean streamed model text before sending it to speech synthesis."""
-        async for frame in Agent.default.tts_node(
-            self,
-            clean_tts_stream(text),
-            model_settings,
-        ):
-            yield frame
-
 
 async def start_business_service(
     settings: Settings | None = None,
