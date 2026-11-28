@@ -9,8 +9,10 @@ import pytest
 from domain import Branch, Customer, PreferredLanguage, ServiceType
 from evaluation import (
     DatabaseStateExpectation,
+    DeepEvalSubjectiveJudge,
     EvaluationScenario,
     PlannedToolCall,
+    ScenarioResult,
     ScenarioRunner,
     ToolCallExpectation,
     load_initial_scenarios,
@@ -109,6 +111,25 @@ def test_initial_scenarios_cover_all_required_read_only_outcomes() -> None:
         scenario for scenario in scenarios if scenario.scenario_id == "storage-failure-en"
     )
     assert storage_failure.failure_mode == "storage_unavailable"
+
+
+@pytest.mark.unit
+async def test_deepeval_judging_is_skipped_without_a_captured_agent_response() -> None:
+    scenario = load_initial_scenarios()[0]
+    result = ScenarioResult(
+        scenario_id=scenario.scenario_id,
+        language_bucket=scenario.language_bucket,
+        passed=True,
+        failure_categories=(),
+        tool_trajectory=(),
+        final_database_state={"appointment_count_delta": 0, "appointment_command_count_delta": 0},
+        deterministic_assertions={"no_appointment_mutations": True},
+    )
+
+    scores = await DeepEvalSubjectiveJudge.without_credentials().evaluate(scenario, result)
+
+    assert all(score["status"] == "skipped" for score in scores)
+    assert all("credentials" in str(score["reason"]) for score in scores)
 
 
 @pytest.mark.unit
